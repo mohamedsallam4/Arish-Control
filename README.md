@@ -1,10 +1,11 @@
-
 <div align="center">
 
-<!-- Animated Wave Header -->
-<img src="https://capsule-render.vercel.app/api?type=waving&color=gradient&customColorList=12,20,24&height=210&section=header&text=Arish%20Control%20System&fontSize=46&fontColor=F59E0B&fontAlignY=38&desc=Smart%20Credit%20Hours%20Examination%20%26%20Academic%20Control%20Platform&descSize=18&descAlignY=62&descColor=FFFFFF&animation=fadeIn" width="100%" />
+<!-- Animated Main Title Banner -->
+<a href="https://github.com/mohamedsallam4/Arish-Control">
+  <img src="https://readme-typing-svg.demolab.com?font=Fira+Code&weight=800&size=38&duration=2500&pause=2000&color=38BDF8&center=true&vCenter=true&width=820&height=65&lines=ARISH+CONTROL+SYSTEM;SMART+CREDIT+HOURS+PLATFORM" alt="Arish Control System" />
+</a>
 
-<!-- Animated Typing SVG -->
+<!-- Animated Subtitle Typing SVG -->
 <a href="https://github.com/mohamedsallam4/Arish-Control">
   <img src="https://readme-typing-svg.demolab.com?font=Fira+Code&weight=600&size=20&duration=3200&pause=1000&color=F59E0B&center=true&vCenter=true&multiline=true&repeat=true&width=780&height=70&lines=Faculty+of+Computers+%26+Information+%E2%80%94+Arish+University;4.0+GPA+Engine+%E2%80%A2+Blind+Grading+%E2%80%A2+Tamper-Proof+Audit+Trail" alt="Typing SVG" />
 </a>
@@ -34,7 +35,7 @@
 ## 🎬 Live Interface Preview
 
 <div align="center">
-  <img src="https://placehold.co/1000x500/0B1324/F59E0B.png?text=Arish+Control+System+%7C+Executive+Dashboard+%26+Smart+Grading" alt="Arish Control System Preview" width="92%" />
+  <img src="https://placehold.co/1000x480/0B1324/F59E0B.png?text=Arish+Control+System+%7C+Executive+Dashboard+%26+Smart+Grading" alt="Arish Control System Preview" width="92%" />
   <br/>
   <sub><i>Executive Dashboard featuring real-time department filtering (CS, IS, IT), KPI analytics, and animated navigation.</i></sub>
 </div>
@@ -176,12 +177,13 @@ flutter run -d chrome
 
 <div align="center">
 
-**Engineered & Developed by [Mohamed Sallam](https://github.com/mohamedsallam4)**  
+### **Engineered & Developed by [Mohamed Sallam](https://github.com/mohamedsallam4)**
 *Faculty of Computers and Information — Arish University*
 
-<!-- Animated Wave Footer -->
-<img src="https://capsule-render.vercel.app/api?type=waving&color=gradient&customColorList=12,20,24&height=120&section=footer" width="100%" />
+<br/>
+
+<a href="https://github.com/mohamedsallam4/Arish-Control">
+  <img src="https://img.shields.io/badge/GitHub-mohamedsallam4%2FArish--Control-1E3A8A?style=for-the-badge&logo=github&logoColor=F59E0B" alt="GitHub Repository" />
+</a>
 
 </div>
-
-
