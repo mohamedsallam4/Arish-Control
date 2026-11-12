@@ -1,9 +1,7 @@
-
-
 <div align="center">
 
 <!-- Animated Wave Header -->
-<img src="https://capsule-render.vercel.app/api?type=waving&color=0:0F172A,50:1E3A8A,100:0D9488&height=210&section=header&text=Arish%20Control%20System&fontSize=46&fontColor=F59E0B&fontAlignY=38&desc=Smart%20Credit%20Hours%20Examination%20%26%20Academic%20Control%20Platform&descSize=18&descAlignY=62&descColor=E2E8F0&animation=fadeIn" width="100%" />
+<img src="https://capsule-render.vercel.app/api?type=waving&color=gradient&customColorList=12,20,24&height=210&section=header&text=Arish%20Control%20System&fontSize=46&fontColor=F59E0B&fontAlignY=38&desc=Smart%20Credit%20Hours%20Examination%20%26%20Academic%20Control%20Platform&descSize=18&descAlignY=62&descColor=FFFFFF&animation=fadeIn" width="100%" />
 
 <!-- Animated Typing SVG -->
 <a href="https://github.com/mohamedsallam4/Arish-Control">
@@ -181,6 +179,7 @@ flutter run -d chrome
 *Faculty of Computers and Information — Arish University*
 
 <!-- Animated Wave Footer -->
-<img src="https://capsule-render.vercel.app/api?type=waving&color=0:0D9488,50:1E3A8A,100:0F172A&height=120&section=footer" width="100%" />
+<img src="https://capsule-render.vercel.app/api?type=waving&color=gradient&customColorList=12,20,24&height=120&section=footer" width="100%" />
 
 </div>
+
