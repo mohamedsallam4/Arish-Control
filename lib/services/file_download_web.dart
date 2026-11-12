@@ -1,6 +1,10 @@
+// lib/services/file_download_web.dart
+import 'dart:async';
 import 'dart:convert';
+// ignore: avoid_web_libraries_in_flutter
 import 'dart:html' as html;
 
+/// دالة تنزيل الملفات محلياً على جهاز المستخدم
 void downloadFile({
   required String content,
   required String fileName,
@@ -10,48 +14,99 @@ void downloadFile({
   final blob = html.Blob([bytes], mimeType);
   final url = html.Url.createObjectUrlFromBlob(blob);
   final anchor = html.AnchorElement(href: url)
-    ..setAttribute("download", fileName)
+    ..setAttribute('download', fileName)
     ..click();
   html.Url.revokeObjectUrl(url);
 }
 
+/// فتح نافذة الطباعة والمعاينة الخاصة بالمتصفح بشكل سليم وآمن دون أخطاء WindowBase
 void printHtmlDocument({required String htmlContent}) {
-  final printableHtml = htmlContent.contains('</body>')
-      ? htmlContent.replaceFirst(
-          '</body>',
-          '<script>window.onload = function() { window.focus(); window.print(); };</script></body>',
-        )
-      : '$htmlContent<script>window.onload = function() { window.focus(); window.print(); };</script>';
+  // دمج سكريبت لتشغيل أمر الطباعة التلقائي فور اكتمال تحميل المستند في نافذة المعاينة
+  const printScript = '''
+<script>
+  window.addEventListener('load', function() {
+    setTimeout(function() {
+      window.print();
+    }, 400);
+  });
+</script>
+''';
 
-  final blob = html.Blob([utf8.encode(printableHtml)], 'text/html;charset=utf-8');
+  final formattedContent = htmlContent.contains('</body>')
+      ? htmlContent.replaceFirst('</body>', '$printScript</body>')
+      : '$htmlContent$printScript';
+
+  final bytes = utf8.encode(formattedContent);
+  final blob = html.Blob([bytes], 'text/html;charset=utf-8');
   final url = html.Url.createObjectUrlFromBlob(blob);
+
+  // فتح المستند في تبويب جديد مستقل للعرض والمعاينة والطباعة
   html.window.open(url, '_blank');
+
+  // تحرير الرابط المؤقت من ذاكرة المتصفح بعد تحميل الصفحة
+  Future.delayed(const Duration(seconds: 15), () {
+    html.Url.revokeObjectUrl(url);
+  });
 }
 
+/// فتح نافذة اختيار الملفات مع إتاحة كافة صيغ الإكسيل بما فيها .xlsx
 Future<String?> pickTextFile() async {
-  final uploadInput = html.FileUploadInputElement()..accept = '.csv,.txt';
+  final completer = Completer<String?>();
+  final uploadInput = html.FileUploadInputElement();
+
+  // السماح بظهور جميع امتدادات الإكسيل والنصوص في نافذة الويندوز
+  uploadInput.accept = '.xlsx, .xls, .csv, .tsv, .txt, *';
   uploadInput.click();
-  await uploadInput.onChange.first;
-  if (uploadInput.files != null && uploadInput.files!.isNotEmpty) {
-    final file = uploadInput.files![0];
-    final reader = html.FileReader();
-    reader.readAsText(file);
-    await reader.onLoadEnd.first;
-    return reader.result as String?;
-  }
-  return null;
+
+  uploadInput.onChange.listen((e) {
+    final files = uploadInput.files;
+    if (files != null && files.isNotEmpty) {
+      final file = files[0];
+      final reader = html.FileReader();
+
+      reader.onLoadEnd.listen((e) {
+        completer.complete(reader.result as String?);
+      });
+
+      reader.onError.listen((e) {
+        completer.complete(null);
+      });
+
+      // قراءة محتوى الملف كنص
+      reader.readAsText(file);
+    } else {
+      completer.complete(null);
+    }
+  });
+
+  return completer.future;
 }
-// أضف هذه الدالة في نهاية lib/services/file_download_web.dart
+
+/// فتح نافذة اختيار ملفات النسخ الاحتياطي JSON واسترجاع محتواها
 Future<String?> pickJsonFile() async {
-  final uploadInput = html.FileUploadInputElement()..accept = '.json';
+  final completer = Completer<String?>();
+  final uploadInput = html.FileUploadInputElement()..accept = '.json, application/json';
   uploadInput.click();
-  await uploadInput.onChange.first;
-  if (uploadInput.files != null && uploadInput.files!.isNotEmpty) {
-    final file = uploadInput.files![0];
-    final reader = html.FileReader();
-    reader.readAsText(file);
-    await reader.onLoadEnd.first;
-    return reader.result as String?;
-  }
-  return null;
+
+  uploadInput.onChange.listen((e) {
+    final files = uploadInput.files;
+    if (files != null && files.isNotEmpty) {
+      final file = files[0];
+      final reader = html.FileReader();
+
+      reader.onLoadEnd.listen((e) {
+        completer.complete(reader.result as String?);
+      });
+
+      reader.onError.listen((e) {
+        completer.complete(null);
+      });
+
+      reader.readAsText(file);
+    } else {
+      completer.complete(null);
+    }
+  });
+
+  return completer.future;
 }
