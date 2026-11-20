@@ -21,7 +21,6 @@ void downloadFile({
 
 /// فتح نافذة الطباعة والمعاينة الخاصة بالمتصفح بشكل سليم وآمن دون أخطاء WindowBase
 void printHtmlDocument({required String htmlContent}) {
-  // دمج سكريبت لتشغيل أمر الطباعة التلقائي فور اكتمال تحميل المستند في نافذة المعاينة
   const printScript = '''
 <script>
   window.addEventListener('load', function() {
@@ -40,10 +39,8 @@ void printHtmlDocument({required String htmlContent}) {
   final blob = html.Blob([bytes], 'text/html;charset=utf-8');
   final url = html.Url.createObjectUrlFromBlob(blob);
 
-  // فتح المستند في تبويب جديد مستقل للعرض والمعاينة والطباعة
   html.window.open(url, '_blank');
 
-  // تحرير الرابط المؤقت من ذاكرة المتصفح بعد تحميل الصفحة
   Future.delayed(const Duration(seconds: 15), () {
     html.Url.revokeObjectUrl(url);
   });
@@ -54,7 +51,6 @@ Future<String?> pickTextFile() async {
   final completer = Completer<String?>();
   final uploadInput = html.FileUploadInputElement();
 
-  // السماح بظهور جميع امتدادات الإكسيل والنصوص في نافذة الويندوز
   uploadInput.accept = '.xlsx, .xls, .csv, .tsv, .txt, *';
   uploadInput.click();
 
@@ -72,7 +68,6 @@ Future<String?> pickTextFile() async {
         completer.complete(null);
       });
 
-      // قراءة محتوى الملف كنص
       reader.readAsText(file);
     } else {
       completer.complete(null);
@@ -103,6 +98,36 @@ Future<String?> pickJsonFile() async {
       });
 
       reader.readAsText(file);
+    } else {
+      completer.complete(null);
+    }
+  });
+
+  return completer.future;
+}
+
+/// اختيار صورة شعار (PNG / JPG / SVG) وتحويلها إلى Base64 Data URI
+Future<String?> pickImageBase64() async {
+  final completer = Completer<String?>();
+  final uploadInput = html.FileUploadInputElement()
+    ..accept = 'image/png, image/jpeg, image/svg+xml, image/webp';
+  uploadInput.click();
+
+  uploadInput.onChange.listen((e) {
+    final files = uploadInput.files;
+    if (files != null && files.isNotEmpty) {
+      final file = files[0];
+      final reader = html.FileReader();
+
+      reader.onLoadEnd.listen((e) {
+        completer.complete(reader.result as String?);
+      });
+
+      reader.onError.listen((e) {
+        completer.complete(null);
+      });
+
+      reader.readAsDataUrl(file);
     } else {
       completer.complete(null);
     }

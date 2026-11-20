@@ -1,4 +1,5 @@
 // lib/services/file_download_io.dart
+import 'dart:convert';
 import 'dart:io';
 
 /// تحديد مجلد التنزيلات (Downloads) أو سطح المكتب لحفظ الملفات تلقائياً على جهاز العميل
@@ -78,8 +79,44 @@ Future<String?> pickJsonFile() async {
   );
 }
 
-/// استدعاء مربع حوار اختيار الملفات الأصلي في Windows (OpenFileDialog)
+/// اختيار صورة شعار (PNG / JPG / SVG) وتحويلها إلى Base64 Data URI لحفظها في الإعدادات
+Future<String?> pickImageBase64() async {
+  final path = await _pickNativeWindowsFilePath(
+    filter: 'Image Files (*.png;*.jpg;*.jpeg;*.svg;*.webp)|*.png;*.jpg;*.jpeg;*.svg;*.webp',
+  );
+  if (path == null || path.isEmpty) return null;
+  try {
+    final file = File(path);
+    if (!await file.exists()) return null;
+    final bytes = await file.readAsBytes();
+    final lower = path.toLowerCase();
+    String mime = 'image/png';
+    if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) {
+      mime = 'image/jpeg';
+    } else if (lower.endsWith('.svg')) {
+      mime = 'image/svg+xml';
+    } else if (lower.endsWith('.webp')) {
+      mime = 'image/webp';
+    }
+    return 'data:$mime;base64,${base64Encode(bytes)}';
+  } catch (_) {
+    return null;
+  }
+}
+
+/// استدعاء مربع حوار اختيار الملفات الأصلي في Windows (OpenFileDialog) وإرجاع محتواه النصي
 Future<String?> _pickNativeWindowsFile({required String filter}) async {
+  final selectedPath = await _pickNativeWindowsFilePath(filter: filter);
+  if (selectedPath != null && selectedPath.isNotEmpty) {
+    final file = File(selectedPath);
+    if (await file.exists()) {
+      return await file.readAsString();
+    }
+  }
+  return null;
+}
+
+Future<String?> _pickNativeWindowsFilePath({required String filter}) async {
   try {
     final script = '''
 Add-Type -AssemblyName System.Windows.Forms
@@ -95,10 +132,7 @@ if (\$dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
     );
     final selectedPath = result.stdout.toString().trim();
     if (selectedPath.isNotEmpty) {
-      final file = File(selectedPath);
-      if (await file.exists()) {
-        return await file.readAsString();
-      }
+      return selectedPath;
     }
   } catch (_) {}
   return null;
