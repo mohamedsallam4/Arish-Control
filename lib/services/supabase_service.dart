@@ -8,9 +8,7 @@ import '../models/control_models.dart';
 import 'database_service.dart';
 
 /// محرك المزامنة السحابية الحية وتعدد الأجهزة عبر Supabase (PostgreSQL + Realtime WebSockets)
-/// يعمل بمعمارية Offline-First لضمان استمرارية العمل أوفلاين والمزامنة الفورية عند الاتصال
 class SupabaseService {
-  // إعدادات الربط الافتراضية لمشروعك السحابي (Zero-Config Auto Connection)
   static const String defaultProjectUrl =
       'https://jhdyabwghggiydgpatej.supabase.co';
   static const String defaultAnonKey =
@@ -53,7 +51,6 @@ class SupabaseService {
     _onRemoteDataUpdated = callback;
   }
 
-  /// تنظيف وتصحيح رابط مشروع Supabase تلقائياً لمنع أخطاء اللصق
   static String normalizeProjectUrl(String raw) {
     var clean = raw.trim();
     while (clean.startsWith('/')) {
@@ -73,7 +70,6 @@ class SupabaseService {
     return clean;
   }
 
-  /// تهيئة الخدمة عند تشغيل التطبيق واستعادة الإعدادات المحفوظة أو الافتراضية
   static Future<void> init() async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -100,7 +96,6 @@ class SupabaseService {
     }
   }
 
-  /// الاتصال والتحقق الفعلي من الجداول في مشروع Supabase
   static Future<bool> connectAndVerify({
     required String url,
     required String key,
@@ -163,12 +158,12 @@ class SupabaseService {
       final errStr = e.toString();
       if (errStr.contains('42501') || errStr.contains('permission denied')) {
         _lastError =
-            'تعذر الوصول للجدول (42501): يرجى تشغيل كود SQL المحدث لمنح صلاحيات الوصول (GRANT ALL ON control_profiles, control_states, published_results TO anon).';
+            'تعذر الوصول للجدول (42501): يرجى تشغيل كود SQL المحدث لمنح صلاحيات الوصول.';
       } else if (errStr.contains('42P01') ||
           errStr.contains('does not exist') ||
           errStr.contains('PGRST205')) {
         _lastError =
-            'تم الاتصال بالسيرفر، ولكن جداول الكنترول غير منشأة بعد! اضغط على "نسخ كود SQL" وشغّله في SQL Editor داخل Supabase.';
+            'تم الاتصال بالسيرفر، ولكن جداول الكنترول غير منشأة بعد! اضغط على "نسخ كود SQL" وشغّله في SQL Editor.';
       } else {
         _lastError = 'تعذر الاتصال بسيرفر Supabase: $e';
       }
@@ -177,7 +172,6 @@ class SupabaseService {
     }
   }
 
-  /// قطع الاتصال وحذف الإعدادات المحفوظة
   static Future<void> disconnect({bool clearSavedCredentials = false}) async {
     await _disposeRealtimeChannel();
     _client = null;
@@ -209,7 +203,6 @@ class SupabaseService {
     }
   }
 
-  /// الاستماع اللحظي لتعديلات الأجهزة الأخرى عبر WebSockets مع الدمج الذكي العميق
   static void _subscribeToRealtimeChanges() {
     if (_client == null) return;
     try {
@@ -270,7 +263,6 @@ class SupabaseService {
     }
   }
 
-  /// دمج ذكي عميق (Smart Deep-Merge) يمنع فقدان أي درجة رُصدت على جهاز آخر في نفس اللحظة
   static Map<String, dynamic> _deepMergePayloads(
     Map<String, dynamic> remote,
     Map<String, dynamic> local, {
@@ -347,10 +339,24 @@ class SupabaseService {
     }
     merged['appeals'] = appealsById.values.toList();
 
+    final List<dynamic> rArchives =
+        remote['archives'] is List ? (remote['archives'] as List) : [];
+    final List<dynamic> lArchives =
+        local['archives'] is List ? (local['archives'] as List) : [];
+    final Map<String, Map<String, dynamic>> archivesById = {};
+    for (final item in [...lArchives, ...rArchives]) {
+      if (item is Map && item['id'] != null) {
+        archivesById[item['id'].toString()] = Map<String, dynamic>.from(item);
+      }
+    }
+    final combinedArchives = archivesById.values.toList()
+      ..sort((a, b) => (b['id']?.toString() ?? '')
+          .compareTo(a['id']?.toString() ?? ''));
+    merged['archives'] = combinedArchives;
+
     return merged;
   }
 
-  /// إشعار محرك السحابة بحدوث تعديل محلي لرفعه تلقائياً بعد 800 مللي ثانية
   static void scheduleAutoPush() {
     if (!isConnected || !_autoSyncEnabled) return;
     _debouncePushTimer?.cancel();
@@ -359,11 +365,9 @@ class SupabaseService {
     });
   }
 
-  /// مزامنة قائمة حسابات الكنترول والفرق بين السحابة والجهاز المحلي
   static Future<void> syncControlProfiles() async {
     if (!isConnected || _client == null) return;
     try {
-      // حذف المعرّفات القديمة المكررة من السحابة إن وجدت (قبل توحيد *_default)
       try {
         await _client!
             .from('control_profiles')
@@ -410,7 +414,6 @@ class SupabaseService {
     }
   }
 
-  /// رفع حالة الكنترول النشط بالكامل إلى سحابة Supabase مع الدمج الذكي
   static Future<bool> pushActiveControlState() async {
     if (!isConnected || _client == null || _isSyncing) return false;
     final profile = DatabaseService.activeProfile;
@@ -466,7 +469,6 @@ class SupabaseService {
     }
   }
 
-  /// نشر كشف النتيجة النظيف للطلاب على السحابة (بدون أرقام سرية أو بيانات حساسة)
   static Future<({bool success, int count, String message})>
       publishResultsToCloud() async {
     if (!isConnected || _client == null) {
@@ -498,7 +500,7 @@ class SupabaseService {
                   orElse: () => courses.first)
               : null;
           final g = gradesMap[cName]?[st.id];
-          final grd = (g != null && (g.written60 != null || g.isAbsent))
+          final grd = (g != null && (g.written60 != null || g.hasSpecialStatus))
               ? g.letterGrade
               : '-';
           courseResults.add({
@@ -551,7 +553,6 @@ class SupabaseService {
     }
   }
 
-  /// استعلام الطالب عن نتيجته المعلنة برقم الجلوس (سحابياً من Supabase مع دعم البحث المحلي)
   static Future<({bool found, Map<String, dynamic>? data, String message})>
       fetchPublishedStudentResult({
     required int studentId,
@@ -579,7 +580,6 @@ class SupabaseService {
       }
     }
 
-    // في حال عدم توفر الاتصال أو عدم الرفع السحابي بعد، نفحص قاعدة البيانات المحلية إذا كانت النتيجة معتمدة
     final localStudents = DatabaseService.getStudents();
     final foundLocal = localStudents.where((s) => s.id == studentId).toList();
     if (foundLocal.isNotEmpty && DatabaseService.isResultLocked) {
@@ -595,7 +595,7 @@ class SupabaseService {
                 orElse: () => courses.first)
             : null;
         final g = gradesMap[cName]?[st.id];
-        final grd = (g != null && (g.written60 != null || g.isAbsent))
+        final grd = (g != null && (g.written60 != null || g.hasSpecialStatus))
             ? g.letterGrade
             : '-';
         courseResults.add({
@@ -631,7 +631,109 @@ class SupabaseService {
     );
   }
 
-  /// جلب أحدث نسخة للكنترول النشط من السحابة وتحديث الجهاز الحالي فوراً
+  /// جلب طلبات الرصد المعلقة الواردة من بوابة أعضاء هيئة التدريس (doctor_submissions)
+  static Future<List<Map<String, dynamic>>> fetchPendingDoctorSubmissions() async {
+    if (!isConnected || _client == null) return [];
+    final profile = DatabaseService.activeProfile;
+    if (profile == null) return [];
+
+    try {
+      final rows = await _client!
+          .from('doctor_submissions')
+          .select()
+          .eq('profile_id', profile.id)
+          .eq('status', 'PENDING')
+          .order('submitted_at', ascending: false);
+      return rows.map((e) => Map<String, dynamic>.from(e)).toList();
+    } catch (e) {
+      debugPrint('fetchPendingDoctorSubmissions note: $e');
+      return [];
+    }
+  }
+
+  /// اعتماد ودمج رصد أستاذ المادة في قاعدة بيانات الكنترول
+  static Future<int> approveAndMergeDoctorSubmission(
+      Map<String, dynamic> submission) async {
+    if (DatabaseService.isResultLocked) return 0;
+    final courseName = submission['course_name']?.toString() ?? '';
+    final mode = submission['grading_mode']?.toString() ?? 'COURSEWORK';
+    final entries = submission['entries'] is List
+        ? (submission['entries'] as List)
+        : <dynamic>[];
+
+    if (courseName.isEmpty || entries.isEmpty) return 0;
+
+    final existingCourseGrades = DatabaseService.getGradesForCourse(courseName);
+    int mergedCount = 0;
+
+    if (mode == 'SECRET_WRITTEN') {
+      final Map<int, double> secretMap = {};
+      for (final item in entries) {
+        if (item is Map) {
+          final sec = int.tryParse(item['secret']?.toString() ?? '');
+          final wr = double.tryParse(item['written']?.toString() ?? '');
+          if (sec != null && wr != null) {
+            secretMap[sec] = wr;
+          }
+        }
+      }
+      mergedCount = DatabaseService.applySecretGradesBatch(
+        courseName: courseName,
+        secretToScoreMap: secretMap,
+      );
+    } else {
+      final Map<int, GradeEntry> cwBatch = {};
+      for (final item in entries) {
+        if (item is Map) {
+          final sid = int.tryParse(item['student_id']?.toString() ?? '');
+          final cw = double.tryParse(item['cw40']?.toString() ?? '');
+          if (sid != null && cw != null) {
+            final prev = existingCourseGrades[sid] ?? GradeEntry();
+            cwBatch[sid] = GradeEntry(
+              secretNumber: prev.secretNumber,
+              directCoursework40: cw.clamp(0, 40).toDouble(),
+              written60: prev.written60,
+              specialStatus: prev.specialStatus,
+              graceMarksAdded: prev.graceMarksAdded,
+              writtenGraceApplied: prev.writtenGraceApplied,
+            );
+            mergedCount++;
+          }
+        }
+      }
+      if (cwBatch.isNotEmpty) {
+        DatabaseService.saveBatchGrades(
+            courseName: courseName, newGrades: cwBatch);
+      }
+    }
+
+    if (isConnected && _client != null && submission['id'] != null) {
+      try {
+        await _client!
+            .from('doctor_submissions')
+            .update({'status': 'APPROVED'})
+            .eq('id', submission['id']);
+      } catch (_) {}
+    }
+
+    DatabaseService.logAudit(
+      action: '👨‍🏫 اعتماد رصد بوابة الأساتذة',
+      details:
+          'تم اعتماد ودمج ($mergedCount) درجة لمقرر [$courseName] (نوع الرصد: $mode) من د/ ${submission['instructor_name'] ?? "عضو هيئة التدريس"}.',
+    );
+    return mergedCount;
+  }
+
+  static Future<void> rejectDoctorSubmission(String submissionId) async {
+    if (!isConnected || _client == null) return;
+    try {
+      await _client!
+          .from('doctor_submissions')
+          .update({'status': 'REJECTED'})
+          .eq('id', submissionId);
+    } catch (_) {}
+  }
+
   static Future<bool> pullActiveControlState() async {
     if (!isConnected || _client == null) return false;
     final profile = DatabaseService.activeProfile;
@@ -675,7 +777,159 @@ class SupabaseService {
     await prefs.setString(_kLastSyncKey, _lastSyncTimestamp!);
   }
 
-  /// كود SQL الجاهز لإنشاء الجداول وتفعيل الصلاحيات والبث اللحظي
+  /// توليد ملف HTML تفاعلي مستقل لأعضاء هيئة التدريس مربوط تلقائياً بسيرفر Supabase الحالي
+  static String buildDoctorPortalHtml() {
+    final activeUrl =
+        _projectUrl.isNotEmpty ? _projectUrl : defaultProjectUrl;
+    final activeKey = _anonKey.isNotEmpty ? _anonKey : defaultAnonKey;
+    final univ = DatabaseService.settings.universityNameAr;
+    final fac = DatabaseService.settings.facultyNameAr;
+
+    return '''<!DOCTYPE html>
+<html dir="rtl" lang="ar">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>بوابة أعضاء هيئة التدريس — رصد الدرجات السحابي | $univ</title>
+  <style>
+    * { box-sizing: border-box; font-family: "Segoe UI", Tahoma, Arial, sans-serif; }
+    body { margin: 0; min-height: 100vh; background: linear-gradient(135deg, #060B14 0%, #0F172A 55%, #0F766E 100%); color: #F8FAFC; display: flex; align-items: center; justify-content: center; padding: 20px; }
+    .card { width: 100%; max-width: 900px; background: #111C33; border: 1.5px solid rgba(20, 184, 166, 0.5); border-radius: 22px; padding: 26px; box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45); }
+    .header { text-align: center; border-bottom: 1px solid #233554; padding-bottom: 14px; margin-bottom: 18px; }
+    .header h1 { margin: 0; font-size: 20px; color: #5EEAD4; }
+    .header p { margin: 5px 0 0; font-size: 13px; color: #94A3B8; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 14px; }
+    label { display: block; font-size: 12px; color: #CBD5E1; margin-bottom: 5px; font-weight: bold; }
+    select, input, textarea { width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid #233554; background: #0A1120; color: #FFFFFF; font-size: 13.5px; }
+    input[type="number"] { text-align: center; font-weight: bold; color: #5EEAD4; }
+    .table-wrap { max-height: 360px; overflow-y: auto; border: 1px solid #233554; border-radius: 12px; margin-top: 12px; background: #0B1324; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { border-bottom: 1px solid #1E293B; padding: 9px 10px; text-align: center; font-size: 13px; }
+    th { background: #0F766E; color: #FFFFFF; position: sticky; top: 0; z-index: 2; }
+    .btn-submit { width: 100%; padding: 14px; border-radius: 12px; border: none; background: #0D9488; color: #FFFFFF; font-weight: bold; font-size: 15px; cursor: pointer; margin-top: 14px; }
+    .badge-info { background: rgba(56, 189, 248, 0.12); border: 1px solid #0284C7; color: #7DD3FC; padding: 10px 12px; border-radius: 10px; font-size: 12.5px; margin-bottom: 12px; }
+    .msg { margin-top: 14px; padding: 12px; border-radius: 10px; font-size: 13px; font-weight: bold; display: none; }
+    .msg-ok { background: rgba(16, 185, 129, 0.16); border: 1px solid #10B981; color: #6EE7B7; }
+    .msg-err { background: rgba(239, 68, 68, 0.16); border: 1px solid #EF4444; color: #FCA5A5; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="header">
+      <h1>بوابة أعضاء هيئة التدريس — رصد وإرسال الدرجات للكنترول</h1>
+      <p>$fac — $univ (ربط سحابي مباشر مع لجنة الكنترول)</p>
+    </div>
+    <div class="badge-info" id="syncBanner">⏳ جاري تحميل قائمة المقررات والطلاب تلقائياً من سيرفر الكنترول...</div>
+    <div class="grid">
+      <div><label>1. اختر الفرقة الدراسية</label><select id="profileSelect" onchange="loadLevelFromCloud()"><option value="level_1_default">الفرقة الأولى</option><option value="level_2_default">الفرقة الثانية</option><option value="level_3_default" selected>الفرقة الثالثة</option><option value="level_4_default">الفرقة الرابعة</option></select></div>
+      <div><label>2. اختر المقرر الدراسي</label><select id="courseSelect" onchange="renderStudentsTable()"><option value="">-- جاري التحميل --</option></select></div>
+      <div><label>3. نوع الرصد المرسل</label><select id="gradingMode" onchange="renderStudentsTable()"><option value="COURSEWORK">أعمال السنة (من 40 درجة) — برقم الجلوس</option><option value="SECRET_WRITTEN">الامتحان التحريري (من 60 درجة) — بالرقم السري</option></select></div>
+      <div><label>4. رمز التفويض السري للمقرر</label><input type="password" id="portalPin" placeholder="الرمز الافتراضي: 2026" /></div>
+    </div>
+    <div id="tableContainer" class="table-wrap" style="display:none;"><table><thead id="tableHead"></thead><tbody id="tableBody"></tbody></table></div>
+    <button class="btn-submit" onclick="submitGradesToControl()">🚀 إرسال كشف الدرجات لاعتماده في الكنترول</button>
+    <div id="statusMsg" class="msg"></div>
+  </div>
+  <script>
+    const SUPABASE_URL = '$activeUrl';
+    const SUPABASE_KEY = '$activeKey';
+    let currentPayload = null;
+    async function loadLevelFromCloud() {
+      const profileId = document.getElementById('profileSelect').value;
+      const banner = document.getElementById('syncBanner');
+      const courseSelect = document.getElementById('courseSelect');
+      const tableContainer = document.getElementById('tableContainer');
+      banner.textContent = '⏳ جاري جلب المقررات وكشوف الطلاب من سيرفر الكنترول...';
+      courseSelect.innerHTML = '<option value="">-- جاري التحميل --</option>';
+      tableContainer.style.display = 'none';
+      try {
+        const res = await fetch(`\${SUPABASE_URL}/rest/v1/control_states?profile_id=eq.\${encodeURIComponent(profileId)}&select=payload`, {
+          headers: { 'apikey': SUPABASE_KEY, 'Authorization': `Bearer \${SUPABASE_KEY}` }
+        });
+        const rows = await res.json();
+        if (!Array.isArray(rows) || rows.length === 0 || !rows[0].payload) {
+          currentPayload = null;
+          banner.textContent = '⚠️ لم يتم مزامنة بيانات هذه الفرقة بعد.';
+          return;
+        }
+        currentPayload = rows[0].payload;
+        const courses = currentPayload.courses || [];
+        courseSelect.innerHTML = '';
+        courses.forEach((c, idx) => {
+          const opt = document.createElement('option');
+          opt.value = c.name;
+          opt.textContent = `\${c.code} — \${c.name} (\${c.instructor || 'هيئة التدريس'})`;
+          if (idx === 0) opt.selected = true;
+          courseSelect.appendChild(opt);
+        });
+        banner.textContent = `✅ متصل بسيرفر الكنترول | تم تحميل (\${courses.length}) مقرر و (\${(currentPayload.students || []).length}) طالب.`;
+        renderStudentsTable();
+      } catch (e) { banner.textContent = '❌ تعذر الاتصال بالسيرفر.'; }
+    }
+    function renderStudentsTable() {
+      const courseName = document.getElementById('courseSelect').value;
+      const mode = document.getElementById('gradingMode').value;
+      const tableContainer = document.getElementById('tableContainer');
+      const thead = document.getElementById('tableHead');
+      const tbody = document.getElementById('tableBody');
+      if (!currentPayload || !courseName) { tableContainer.style.display = 'none'; return; }
+      const students = (currentPayload.students || []).filter(s => Array.isArray(s.enrolledCourses) && s.enrolledCourses.includes(courseName)).sort((a, b) => a.id - b.id);
+      const courseGrades = (currentPayload.grades && currentPayload.grades[courseName]) || {};
+      tbody.innerHTML = '';
+      if (mode === 'SECRET_WRITTEN') {
+        thead.innerHTML = '<tr><th>م</th><th>الرقم السري لكراسة الإجابة</th><th>الدرجة التحريري (من 60)</th></tr>';
+        const secretRows = [];
+        students.forEach(st => {
+          const g = courseGrades[String(st.id)];
+          if (g && g.secretNumber != null) secretRows.push({ secret: g.secretNumber, written: g.written60 ?? '' });
+        });
+        secretRows.sort((a, b) => a.secret - b.secret);
+        secretRows.forEach((r, i) => {
+          tbody.innerHTML += `<tr><td>\${i + 1}</td><td style="font-weight:900; color:#F59E0B;">\${r.secret}</td><td><input type="number" class="grade-input" data-key="\${r.secret}" min="0" max="60" step="0.5" value="\${r.written}" placeholder="0 - 60" /></td></tr>`;
+        });
+      } else {
+        thead.innerHTML = '<tr><th>م</th><th>رقم الجلوس</th><th>اسم الطالب</th><th>الشعبة</th><th>درجة أعمال السنة (من 40)</th></tr>';
+        students.forEach((st, i) => {
+          const g = courseGrades[String(st.id)];
+          let cw = g && g.directCoursework40 != null ? g.directCoursework40 : '';
+          tbody.innerHTML += `<tr><td>\${i + 1}</td><td style="font-weight:900; color:#38BDF8;">\${st.id}</td><td style="text-align:right; font-weight:bold;">\${st.name}</td><td>\${st.department}</td><td><input type="number" class="grade-input" data-key="\${st.id}" min="0" max="40" step="0.5" value="\${cw}" placeholder="0 - 40" /></td></tr>`;
+        });
+      }
+      tableContainer.style.display = 'block';
+    }
+    async function submitGradesToControl() {
+      const profileId = document.getElementById('profileSelect').value;
+      const courseName = document.getElementById('courseSelect').value;
+      const gradingMode = document.getElementById('gradingMode').value;
+      const pin = document.getElementById('portalPin').value.trim();
+      const msgBox = document.getElementById('statusMsg');
+      msgBox.style.display = 'none';
+      if (pin !== '2026') { msgBox.className = 'msg msg-err'; msgBox.textContent = '❌ رمز التفويض السري غير صحيح (الافتراضي: 2026).'; msgBox.style.display = 'block'; return; }
+      const entries = [];
+      document.querySelectorAll('.grade-input').forEach(inp => {
+        const val = inp.value.trim();
+        if (val !== '') {
+          const k = parseInt(inp.getAttribute('data-key'), 10);
+          const sc = parseFloat(val);
+          if (!isNaN(k) && !isNaN(sc)) entries.push(gradingMode === 'SECRET_WRITTEN' ? { secret: k, written: sc } : { student_id: k, cw40: sc });
+        }
+      });
+      if (entries.length === 0) { msgBox.className = 'msg msg-err'; msgBox.textContent = 'يرجى إدخال درجة واحدة على الأقل.'; msgBox.style.display = 'block'; return; }
+      const courseObj = (currentPayload && currentPayload.courses || []).find(c => c.name === courseName);
+      const res = await fetch(`\${SUPABASE_URL}/rest/v1/doctor_submissions`, {
+        method: 'POST',
+        headers: { 'apikey': SUPABASE_KEY, 'Authorization': `Bearer \${SUPABASE_KEY}`, 'Content-Type': 'application/json', 'Prefer': 'return=minimal' },
+        body: JSON.stringify({ id: 'sub_' + Date.now(), profile_id: profileId, course_code: courseObj ? courseObj.code : courseName, course_name: courseName, instructor_name: courseObj ? courseObj.instructor : 'هيئة التدريس', grading_mode: gradingMode, entries: entries, status: 'PENDING' })
+      });
+      if (res.ok) { msgBox.className = 'msg msg-ok'; msgBox.textContent = `✅ تم إرسال (\${entries.length}) درجة لمقرر [\${courseName}] للكنترول بنجاح!`; msgBox.style.display = 'block'; }
+    }
+    window.addEventListener('DOMContentLoaded', loadLevelFromCloud);
+  </script>
+</body>
+</html>''';
+  }
+
+  /// كود SQL الجاهز لإنشاء الجداول وتفعيل الصلاحيات وبوابة الأساتذة والطلاب
   static const String setupSqlScript = '''
 -- 1. جدول حسابات الكنترول والفرق الدراسية
 create table if not exists public.control_profiles (
@@ -722,15 +976,30 @@ create table if not exists public.published_results (
   published_at timestamptz default now()
 );
 
--- 4. تفعيل الصلاحيات والبث اللحظي (Realtime)
+-- 4. جدول رصد أعضاء هيئة التدريس المعلق للمراجعة (بوابة الأساتذة)
+create table if not exists public.doctor_submissions (
+  id text primary key,
+  profile_id text not null,
+  course_code text not null,
+  course_name text not null,
+  instructor_name text,
+  grading_mode text default 'COURSEWORK',
+  entries jsonb not null,
+  status text default 'PENDING',
+  submitted_at timestamptz default now()
+);
+
+-- 5. تفعيل الصلاحيات والبث اللحظي (Realtime)
 grant usage on schema public to anon, authenticated;
 grant all privileges on table public.control_profiles to anon, authenticated;
 grant all privileges on table public.control_states to anon, authenticated;
 grant all privileges on table public.published_results to anon, authenticated;
+grant all privileges on table public.doctor_submissions to anon, authenticated;
 
 alter table public.control_profiles enable row level security;
 alter table public.control_states enable row level security;
 alter table public.published_results enable row level security;
+alter table public.doctor_submissions enable row level security;
 
 drop policy if exists "Allow all access to control_profiles" on public.control_profiles;
 create policy "Allow all access to control_profiles" on public.control_profiles for all using (true) with check (true);
@@ -740,6 +1009,9 @@ create policy "Allow all access to control_states" on public.control_states for 
 
 drop policy if exists "Allow all access to published_results" on public.published_results;
 create policy "Allow all access to published_results" on public.published_results for all using (true) with check (true);
+
+drop policy if exists "Allow all access to doctor_submissions" on public.doctor_submissions;
+create policy "Allow all access to doctor_submissions" on public.doctor_submissions for all using (true) with check (true);
 
 alter publication supabase_realtime add table public.control_states;
 ''';

@@ -11,6 +11,7 @@ class CourseMetadata {
   final String courseType; // 'CORE', 'ELECTIVE', 'GENERAL'
   final bool isGeneralRequirement;
   final List<String> departments;
+  final String portalPin; // رمز دخول أستاذ المادة لبوابة الرصد السحابية
 
   CourseMetadata({
     required this.id,
@@ -22,6 +23,7 @@ class CourseMetadata {
     this.courseType = 'CORE',
     this.isGeneralRequirement = false,
     required this.departments,
+    this.portalPin = '2026',
   });
 
   String get courseTypeLabel {
@@ -54,6 +56,7 @@ class CourseMetadata {
         'courseType': courseType,
         'isGeneralRequirement': isGeneralRequirement,
         'departments': departments,
+        'portalPin': portalPin,
       };
 
   factory CourseMetadata.fromJson(Map<String, dynamic> json) => CourseMetadata(
@@ -69,6 +72,7 @@ class CourseMetadata {
                 ?.map((e) => e.toString())
                 .toList() ??
             ['CS', 'IS', 'IT'],
+        portalPin: json['portalPin']?.toString() ?? '2026',
       );
 }
 
@@ -143,7 +147,7 @@ class StudentRecord {
       );
 }
 
-/// 3. نموذج رصد درجات الطالب في المقرر (40 أعمال سنة + 60 تحريري + قواعد الرأفة)
+/// 3. نموذج رصد درجات الطالب في المقرر (40 أعمال سنة + 60 تحريري + حالات اللائحة + الرأفة)
 class GradeEntry {
   int? secretNumber;
   double? attendance5;
@@ -152,9 +156,12 @@ class GradeEntry {
   double? oral10;
   double? directCoursework40;
   double? written60;
-  String? specialStatus; // 'غ' للغياب
 
-  /// درجات الرأفة المضافة بقرار لجنة الكنترول (محفوظة بشكل مستقل للشفافية والرقابة)
+  /// الحالات الاستثنائية للائحة الساعات المعتمدة:
+  /// null = رصد عادي | 'غ' = غياب | 'IC' = غير مكتمل بعذر | 'W' = منسحب رسمياً | 'م.غ' = محضر غش
+  String? specialStatus;
+
+  /// درجات الرأفة المضافة بقرار لجنة الكنترول
   double graceMarksAdded;
 
   /// هل استُخدمت درجات الرأفة لجبر عتبة التحريري (30% = 18/60)؟
@@ -178,6 +185,15 @@ class GradeEntry {
   });
 
   bool get isAbsent => specialStatus == 'غ';
+  bool get isIncomplete => specialStatus == 'IC';
+  bool get isWithdrawn => specialStatus == 'W';
+  bool get isCheating => specialStatus == 'م.غ';
+
+  /// الحالات التي تُستبعد مؤقتاً أو رسمياً من مقام حساب المعدل (IC و W)
+  bool get isExemptFromGpa => isIncomplete || isWithdrawn;
+
+  bool get hasSpecialStatus =>
+      isAbsent || isIncomplete || isWithdrawn || isCheating;
 
   bool get hasGraceMarks => graceMarksAdded > 0.001;
 
@@ -208,12 +224,12 @@ class GradeEntry {
   }
 
   double get rawTotal100 {
-    if (isAbsent) return 0.0;
+    if (hasSpecialStatus) return 0.0;
     return (courseworkTotal40 + (written60 ?? 0.0)).clamp(0, 100).toDouble();
   }
 
   double get total100 {
-    if (isAbsent) return 0.0;
+    if (hasSpecialStatus) return 0.0;
     return (courseworkTotal40 + (written60 ?? 0.0) + graceMarksAdded)
         .clamp(0, 100)
         .toDouble();
@@ -221,12 +237,12 @@ class GradeEntry {
 
   /// شرط النجاح في التحريري: 30% من 60 درجة = 18 درجة
   bool get passedWrittenThreshold {
-    if (isAbsent || written60 == null) return false;
+    if (hasSpecialStatus || written60 == null) return false;
     return effectiveWritten60 >= 18.0;
   }
 
   int earnedHours(int creditHours) {
-    if (isAbsent || written60 == null) return 0;
+    if (hasSpecialStatus || written60 == null) return 0;
     return (total100 >= 60.0 && passedWrittenThreshold) ? creditHours : 0;
   }
 
@@ -234,6 +250,9 @@ class GradeEntry {
 
   String get letterGrade {
     if (isAbsent) return 'Abs';
+    if (isIncomplete) return 'IC';
+    if (isWithdrawn) return 'W';
+    if (isCheating) return 'F (غش)';
     if (written60 == null) return '-';
     if (!passedWrittenThreshold) return 'F';
 
@@ -345,9 +364,9 @@ class AuditLogEntry {
 
 /// 4-ب. مستويات الصلاحيات الأمنية داخل الكنترول (Role-Based Access Control - RBAC)
 enum ControlRole {
-  head, // رئيس لجنة الكنترول (كافة الصلاحيات)
-  operator, // عضو رصد درجات (إدخال واستيراد فقط بدون فك شفرة أو رأفة أو تشميع)
-  auditor, // مراجع / عميد الكلية (قراءة وطباعة وفحص سجل الرقابة فقط)
+  head,
+  operator,
+  auditor,
 }
 
 extension ControlRoleExtension on ControlRole {
@@ -501,7 +520,7 @@ class GradeAppealEntry {
       );
 }
 
-/// 4-د. نموذج القاعات والمدرجات الامتحانية (Exam Hall / Room Configuration)
+/// 4-د. نموذج القاعات والمدرجات الامتحانية
 class ExamHallConfig {
   String id;
   String name;
@@ -561,7 +580,7 @@ class DepartmentConfig {
       );
 }
 
-/// 6. إعدادات هوية الجامعة والكلية والهيكل الأكاديمي والتشعيب والتوقيعات
+/// 6. إعدادات هوية الجامعة والكلية والهيكل الأكاديمي والتشعيب والتوقيعات والتخرج
 class InstitutionSettings {
   String universityNameAr;
   String universityNameEn;
@@ -574,6 +593,8 @@ class InstitutionSettings {
   int levelNumber;
   bool hasSpecialization;
   int specializationStartLevel;
+  int requiredGraduationHours;
+  double minGraduationCgpa;
   List<DepartmentConfig> departments;
   List<ExamHallConfig> examHalls;
 
@@ -595,6 +616,8 @@ class InstitutionSettings {
     this.levelNumber = 3,
     this.hasSpecialization = true,
     this.specializationStartLevel = 3,
+    this.requiredGraduationHours = 144,
+    this.minGraduationCgpa = 2.0,
     required this.departments,
     List<ExamHallConfig>? examHalls,
     required this.presidentName,
@@ -661,6 +684,8 @@ class InstitutionSettings {
       levelNumber: levelNumber,
       hasSpecialization: hasSpecialization,
       specializationStartLevel: 3,
+      requiredGraduationHours: 144,
+      minGraduationCgpa: 2.0,
       departments: [
         DepartmentConfig(
             code: 'CS', name: 'علوم الحاسب', colorValue: 0xFF2563EB),
@@ -689,6 +714,8 @@ class InstitutionSettings {
         'levelNumber': levelNumber,
         'hasSpecialization': hasSpecialization,
         'specializationStartLevel': specializationStartLevel,
+        'requiredGraduationHours': requiredGraduationHours,
+        'minGraduationCgpa': minGraduationCgpa,
         'departments': departments.map((d) => d.toJson()).toList(),
         'examHalls': examHalls.map((h) => h.toJson()).toList(),
         'presidentName': presidentName,
@@ -733,6 +760,10 @@ class InstitutionSettings {
       hasSpecialization: json['hasSpecialization'] ?? true,
       specializationStartLevel:
           (json['specializationStartLevel'] as num?)?.toInt() ?? 3,
+      requiredGraduationHours:
+          (json['requiredGraduationHours'] as num?)?.toInt() ?? 144,
+      minGraduationCgpa:
+          (json['minGraduationCgpa'] as num?)?.toDouble() ?? 2.0,
       departments: parsedDepts,
       examHalls: parsedHalls,
       presidentName:
@@ -750,7 +781,7 @@ class InstitutionSettings {
   }
 }
 
-/// 6-ب. نموذج حالة مرشح قواعد الرأفة والرفع التلقائي الذكي (Mercy & Grace Candidate)
+/// 6-ب. نموذج حالة مرشح قواعد الرأفة والرفع التلقائي الذكي
 class MercyCandidate {
   final int studentId;
   final String studentName;
@@ -848,4 +879,98 @@ class ControlProfile {
         createdAt: json['createdAt']?.toString() ?? '2026/01/01',
         useSeedData: json['useSeedData'] == true,
       );
+}
+
+/// 8. نموذج الأرشيف السنوي المقفل للقراءة فقط
+class AcademicArchiveSnapshot {
+  final String id;
+  final String archiveTitle;
+  final String academicYear;
+  final String semesterName;
+  final String levelNameAr;
+  final String archivedAt;
+  final String archivedBy;
+  final int studentsCount;
+  final int coursesCount;
+  final Map<String, dynamic> payload;
+
+  AcademicArchiveSnapshot({
+    required this.id,
+    required this.archiveTitle,
+    required this.academicYear,
+    required this.semesterName,
+    required this.levelNameAr,
+    required this.archivedAt,
+    required this.archivedBy,
+    required this.studentsCount,
+    required this.coursesCount,
+    required this.payload,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'archiveTitle': archiveTitle,
+        'academicYear': academicYear,
+        'semesterName': semesterName,
+        'levelNameAr': levelNameAr,
+        'archivedAt': archivedAt,
+        'archivedBy': archivedBy,
+        'studentsCount': studentsCount,
+        'coursesCount': coursesCount,
+        'payload': payload,
+      };
+
+  factory AcademicArchiveSnapshot.fromJson(Map<String, dynamic> json) =>
+      AcademicArchiveSnapshot(
+        id: json['id']?.toString() ?? '',
+        archiveTitle: json['archiveTitle']?.toString() ?? '',
+        academicYear: json['academicYear']?.toString() ?? '',
+        semesterName: json['semesterName']?.toString() ?? '',
+        levelNameAr: json['levelNameAr']?.toString() ?? '',
+        archivedAt: json['archivedAt']?.toString() ?? '',
+        archivedBy: json['archivedBy']?.toString() ?? 'رئيس الكنترول',
+        studentsCount: (json['studentsCount'] as num?)?.toInt() ?? 0,
+        coursesCount: (json['coursesCount'] as num?)?.toInt() ?? 0,
+        payload: json['payload'] is Map
+            ? Map<String, dynamic>.from(json['payload'] as Map)
+            : <String, dynamic>{},
+      );
+}
+
+/// 9. نموذج نتائج الفاحص الذكي قبل التشميع (Pre-Lock Anomaly Detector)
+class PreLockAnomaly {
+  final String severity; // 'CRITICAL', 'WARNING', 'INFO'
+  final String category;
+  final String title;
+  final String details;
+
+  PreLockAnomaly({
+    required this.severity,
+    required this.category,
+    required this.title,
+    required this.details,
+  });
+}
+
+/// 10. نموذج نتيجة تدقيق التخرج وإخلاء الطرف الأكاديمي (Graduation Audit)
+class GraduationAuditResult {
+  final StudentRecord student;
+  final int totalEarnedHours;
+  final int requiredHours;
+  final int remainingHours;
+  final double liveCgpa;
+  final List<String> unpassedCourses;
+  final bool isEligible;
+  final String statusLabel;
+
+  GraduationAuditResult({
+    required this.student,
+    required this.totalEarnedHours,
+    required this.requiredHours,
+    required this.remainingHours,
+    required this.liveCgpa,
+    required this.unpassedCourses,
+    required this.isEligible,
+    required this.statusLabel,
+  });
 }

@@ -63,6 +63,16 @@ class ReportService {
     return sb.toString();
   }
 
+  /// تنسيق خانة التحريري أو الحالة الخاصة للائحة الساعات المعتمدة (غ / IC / W / م.غ)
+  static String _formatWrittenCell(GradeEntry? g, {String emptyFallback = ''}) {
+    if (g == null) return emptyFallback;
+    if (g.isAbsent) return 'غ';
+    if (g.isIncomplete) return 'IC';
+    if (g.isWithdrawn) return 'W';
+    if (g.isCheating) return 'م.غ';
+    return g.written60?.toStringAsFixed(0) ?? emptyFallback;
+  }
+
   // =========================================================================
   // 1. كشف حضور وانصراف اللجان (Executive Committee Attendance & Exit Sheet)
   // =========================================================================
@@ -367,13 +377,13 @@ class ReportService {
 
     int passedCount = 0;
     int failedCount = 0;
-    int absentCount = 0;
+    int absentOrExemptCount = 0;
 
     for (final st in filtered) {
       final g = courseGrades[st.id];
       if (g == null) continue;
-      if (g.isAbsent) {
-        absentCount++;
+      if (g.isAbsent || g.isExemptFromGpa) {
+        absentOrExemptCount++;
       } else if (g.gradePoints > 0) {
         passedCount++;
       } else {
@@ -381,7 +391,7 @@ class ReportService {
       }
     }
 
-    final totalAttended = filtered.length - absentCount;
+    final totalAttended = filtered.length - absentOrExemptCount;
     final passRate = totalAttended > 0
         ? ((passedCount / totalAttended) * 100).toStringAsFixed(1)
         : '0.0';
@@ -498,7 +508,7 @@ class ReportService {
 
       String grdClass = 'grd-f';
       if (hasG) {
-        if (g.isAbsent || g.letterGrade == 'Abs') {
+        if (g.isAbsent || g.isExemptFromGpa || g.letterGrade == 'Abs') {
           grdClass = 'grd-abs';
         } else if (g.letterGrade.startsWith('A')) {
           grdClass = 'grd-a';
@@ -522,8 +532,7 @@ class ReportService {
       sb.writeln('<td class="col-level">${st.levelLabel}</td>');
       sb.writeln(
           '<td class="col-cw">${hasG && g.hasCoursework ? g.courseworkTotal40.toStringAsFixed(0) : ""}</td>');
-      sb.writeln(
-          '<td class="col-wr">${hasG ? (g.isAbsent ? "غ" : (g.written60?.toStringAsFixed(0) ?? "")) : ""}</td>');
+      sb.writeln('<td class="col-wr">${_formatWrittenCell(g)}</td>');
       sb.writeln(
           '<td class="col-tot">${hasG ? g.total100.toStringAsFixed(0) : ""}$graceNote</td>');
       sb.writeln(
@@ -538,7 +547,7 @@ class ReportService {
     sb.writeln(
         '<div class="kpi-chip"><div class="num">$totalAttended</div><div class="lbl">الحضور</div></div>');
     sb.writeln(
-        '<div class="kpi-chip"><div class="num" style="color:#64748B;">$absentCount</div><div class="lbl">الغياب</div></div>');
+        '<div class="kpi-chip"><div class="num" style="color:#64748B;">$absentOrExemptCount</div><div class="lbl">الغياب/الأعذار</div></div>');
     sb.writeln(
         '<div class="kpi-chip"><div class="num" style="color:#059669;">$passedCount</div><div class="lbl">الناجحون</div></div>');
     sb.writeln(
@@ -822,21 +831,21 @@ class ReportService {
       final g = gradesMap[cName]?[student.id] ?? GradeEntry();
 
       final cw = g.courseworkTotal40;
-      final wr = g.isAbsent ? 'غ' : (g.written60?.toStringAsFixed(0) ?? '-');
+      final wr = _formatWrittenCell(g, emptyFallback: '-');
       final tot = g.total100;
       final pts = g.gradePoints;
       final eHrs = g.earnedHours(courseObj.creditHours);
       final wgt = g.courseWeight(courseObj.creditHours);
       final grd = g.letterGrade;
 
-      if (!courseObj.isGeneralRequirement) {
+      if (!courseObj.isGeneralRequirement && !g.isExemptFromGpa) {
         semWeights += wgt;
         semRegHoursGpa += courseObj.creditHours;
       }
       semEarnedHours += eHrs;
 
       String grdClass = 'grd-f';
-      if (g.isAbsent || grd == 'Abs') {
+      if (g.isAbsent || g.isExemptFromGpa || grd == 'Abs') {
         grdClass = 'grd-abs';
       } else if (grd.startsWith('A')) {
         grdClass = 'grd-a';
@@ -858,7 +867,7 @@ class ReportService {
       sb.writeln('<td>${g.hasCoursework ? cw.toStringAsFixed(0) : "-"}</td>');
       sb.writeln('<td>$wr</td>');
       sb.writeln(
-          '<td class="tot-col">${g.written60 != null || g.isAbsent ? tot.toStringAsFixed(0) : "-"}</td>');
+          '<td class="tot-col">${g.written60 != null || g.hasSpecialStatus ? tot.toStringAsFixed(0) : "-"}</td>');
       sb.writeln('<td>$pts</td>');
       sb.writeln('<td class="$grdClass">$grd</td>');
       sb.writeln('<td>${wgt.toStringAsFixed(1)}</td>');
@@ -1049,21 +1058,21 @@ class ReportService {
         final g = gradesMap[cName]?[student.id] ?? GradeEntry();
 
         final cw = g.courseworkTotal40;
-        final wr = g.isAbsent ? 'غ' : (g.written60?.toStringAsFixed(0) ?? '-');
+        final wr = _formatWrittenCell(g, emptyFallback: '-');
         final tot = g.total100;
         final pts = g.gradePoints;
         final eHrs = g.earnedHours(courseObj.creditHours);
         final wgt = g.courseWeight(courseObj.creditHours);
         final grd = g.letterGrade;
 
-        if (!courseObj.isGeneralRequirement) {
+        if (!courseObj.isGeneralRequirement && !g.isExemptFromGpa) {
           semWeights += wgt;
           semRegHoursGpa += courseObj.creditHours;
         }
         semEarnedHours += eHrs;
 
         String grdClass = 'grd-f';
-        if (g.isAbsent || grd == 'Abs') {
+        if (g.isAbsent || g.isExemptFromGpa || grd == 'Abs') {
           grdClass = 'grd-abs';
         } else if (grd.startsWith('A')) {
           grdClass = 'grd-a';
@@ -1085,7 +1094,7 @@ class ReportService {
         sb.writeln('<td>${g.hasCoursework ? cw.toStringAsFixed(0) : "-"}</td>');
         sb.writeln('<td>$wr</td>');
         sb.writeln(
-            '<td class="tot-col">${g.written60 != null || g.isAbsent ? tot.toStringAsFixed(0) : "-"}</td>');
+            '<td class="tot-col">${g.written60 != null || g.hasSpecialStatus ? tot.toStringAsFixed(0) : "-"}</td>');
         sb.writeln('<td>$pts</td>');
         sb.writeln('<td class="$grdClass">$grd</td>');
         sb.writeln('<td>${wgt.toStringAsFixed(1)}</td>');
@@ -1310,7 +1319,7 @@ class ReportService {
         if (isEnrolled) {
           final g = gradesMap[course.name]?[st.id] ?? GradeEntry();
           final cw = g.courseworkTotal40;
-          final wr = g.isAbsent ? 'غ' : (g.written60?.toStringAsFixed(0) ?? '');
+          final wr = _formatWrittenCell(g);
           final tot = g.total100;
           final pts = g.gradePoints;
           final eHrs = g.earnedHours(course.creditHours);
@@ -1318,7 +1327,7 @@ class ReportService {
           final grd = g.letterGrade;
 
           String grdClass = 'grd-f';
-          if (grd == 'Abs' || g.isAbsent) {
+          if (grd == 'Abs' || g.isAbsent || g.isExemptFromGpa) {
             grdClass = 'grd-abs';
           } else if (grd.startsWith('A')) {
             grdClass = 'grd-a';
@@ -1343,7 +1352,7 @@ class ReportService {
           sb.writeln('<td class="num-cell">${wgt.toStringAsFixed(1)}</td>');
           sb.writeln('<td class="$grdClass">$grd</td>');
 
-          if (!course.isGeneralRequirement) {
+          if (!course.isGeneralRequirement && !g.isExemptFromGpa) {
             semWeights += wgt;
             semRegHoursGpa += course.creditHours;
           }
@@ -1440,6 +1449,16 @@ class ReportService {
     final Map<int, GradeEntry> parsed = {};
     if (rawText.trim().isEmpty) return parsed;
 
+    String? parseSpecialToken(String token) {
+      final clean = token.trim();
+      final upper = clean.toUpperCase();
+      if (clean == 'غ' || clean == 'غياب' || upper == 'ABS') return 'غ';
+      if (upper == 'IC') return 'IC';
+      if (upper == 'W') return 'W';
+      if (clean == 'م.غ' || clean == 'غش') return 'م.غ';
+      return null;
+    }
+
     if (rawText.contains('<tr') || rawText.contains('<table')) {
       final rowRegex =
           RegExp(r'<tr[^>]*>(.*?)<\/tr>', dotAll: true, caseSensitive: false);
@@ -1497,11 +1516,8 @@ class ReportService {
 
         if (cells.length > offset + 8) {
           final wrToken = cells[offset + 8];
-          if (wrToken == 'غ' ||
-              wrToken == 'غياب' ||
-              wrToken.toLowerCase() == 'abs') {
-            status = 'غ';
-          } else {
+          status = parseSpecialToken(wrToken);
+          if (status == null) {
             written = double.tryParse(wrToken);
           }
         }
@@ -1564,15 +1580,8 @@ class ReportService {
         final mid = double.tryParse(parts[6]);
         final oral = double.tryParse(parts[7]);
         final wrToken = parts[9];
-        String? status;
-        double? written;
-        if (wrToken == 'غ' ||
-            wrToken == 'غياب' ||
-            wrToken.toLowerCase() == 'abs') {
-          status = 'غ';
-        } else {
-          written = double.tryParse(wrToken);
-        }
+        final status = parseSpecialToken(wrToken);
+        final written = status == null ? double.tryParse(wrToken) : null;
 
         parsed[sid] = GradeEntry(
           attendance5: att,
@@ -1589,9 +1598,8 @@ class ReportService {
       for (int i = dataStartIndex; i < parts.length; i++) {
         final token = parts[i];
         final isNum = double.tryParse(token) != null;
-        final isAbsent =
-            token == 'غ' || token == 'غياب' || token.toLowerCase() == 'abs';
-        if (isNum || isAbsent || token.isEmpty) {
+        final isSpecial = parseSpecialToken(token) != null;
+        if (isNum || isSpecial || token.isEmpty) {
           gradeTokens.add(token);
         }
       }
@@ -1611,21 +1619,15 @@ class ReportService {
         mid = double.tryParse(gradeTokens[2]);
         oral = double.tryParse(gradeTokens[3]);
         final wrToken = gradeTokens[4];
-        if (wrToken == 'غ' ||
-            wrToken == 'غياب' ||
-            wrToken.toLowerCase() == 'abs') {
-          status = 'غ';
-        } else {
+        status = parseSpecialToken(wrToken);
+        if (status == null) {
           written = double.tryParse(wrToken);
         }
       } else if (gradeTokens.length == 2) {
         final cw = double.tryParse(gradeTokens[0]);
         final wrToken = gradeTokens[1];
-        if (wrToken == 'غ' ||
-            wrToken == 'غياب' ||
-            wrToken.toLowerCase() == 'abs') {
-          status = 'غ';
-        } else {
+        status = parseSpecialToken(wrToken);
+        if (status == null) {
           written = double.tryParse(wrToken);
         }
         parsed[sid] = GradeEntry(
@@ -2236,7 +2238,7 @@ class ReportService {
     return unique;
   }
 
-  /// 12. التقرير الإحصائي والتحليل البياني للمعدلات الحية CGPA
+  /// 12. التقرير الإحصائي والتحليل البياني للمعدلات CGPA
   static String buildCgpaAnalyticsExcelHtml({
     required List<StudentRecord> students,
     required String academicYear,
@@ -2246,25 +2248,27 @@ class ReportService {
     final filtered = List<StudentRecord>.from(department == 'ALL'
         ? students
         : students.where((s) => s.department == department));
-    filtered.sort((a, b) => DatabaseService.calculateStudentAcademicSummary(b)
-        .liveCgpa
-        .compareTo(DatabaseService.calculateStudentAcademicSummary(a).liveCgpa));
+    filtered.sort((a, b) => b.previousCgpa.compareTo(a.previousCgpa));
 
     final total = filtered.length;
-    final cgpaList = filtered
-        .map((s) => DatabaseService.calculateStudentAcademicSummary(s).liveCgpa)
-        .toList();
-    final avgCgpa =
-        total > 0 ? cgpaList.reduce((a, b) => a + b) / total : 0.0;
-    final maxCgpa = total > 0 ? cgpaList.first : 0.0;
-    final minCgpa = total > 0 ? cgpaList.last : 0.0;
+    final avgCgpa = total > 0
+        ? filtered.map((s) => s.previousCgpa).reduce((a, b) => a + b) / total
+        : 0.0;
+    final maxCgpa = total > 0 ? filtered.first.previousCgpa : 0.0;
+    final minCgpa = total > 0 ? filtered.last.previousCgpa : 0.0;
     final topStudent = total > 0 ? filtered.first : null;
 
-    final t1 = cgpaList.where((g) => g >= 3.4).toList();
-    final t2 = cgpaList.where((g) => g >= 3.0 && g < 3.4).toList();
-    final t3 = cgpaList.where((g) => g >= 2.4 && g < 3.0).toList();
-    final t4 = cgpaList.where((g) => g >= 2.0 && g < 2.4).toList();
-    final t5 = cgpaList.where((g) => g < 2.0).toList();
+    final t1 = filtered.where((s) => s.previousCgpa >= 3.4).toList();
+    final t2 = filtered
+        .where((s) => s.previousCgpa >= 3.0 && s.previousCgpa < 3.4)
+        .toList();
+    final t3 = filtered
+        .where((s) => s.previousCgpa >= 2.4 && s.previousCgpa < 3.0)
+        .toList();
+    final t4 = filtered
+        .where((s) => s.previousCgpa >= 2.0 && s.previousCgpa < 2.4)
+        .toList();
+    final t5 = filtered.where((s) => s.previousCgpa < 2.0).toList();
 
     final p1 = total > 0 ? (t1.length / total) * 100 : 0.0;
     final p2 = total > 0 ? (t2.length / total) * 100 : 0.0;
@@ -2272,7 +2276,7 @@ class ReportService {
     final p4 = total > 0 ? (t4.length / total) * 100 : 0.0;
     final p5 = total > 0 ? (t5.length / total) * 100 : 0.0;
 
-    final safeCount = cgpaList.where((g) => g >= 2.0).length;
+    final safeCount = filtered.where((s) => s.previousCgpa >= 2.0).length;
     final safePercent =
         total > 0 ? ((safeCount / total) * 100).toStringAsFixed(1) : '0';
     final probPercent =
@@ -2322,7 +2326,7 @@ class ReportService {
     sb.writeln(
         '<tr><th colspan="9" class="hdr-title">${_cfg.universityNameAr} - ${_cfg.facultyNameAr}</th></tr>');
     sb.writeln(
-        '<tr><th colspan="9" class="hdr-subtitle">التقرير الإحصائي الشامل والتحليل البياني للمعدلات التراكمية الحية (CGPA) - ${_cfg.levelNameAr} (شعبة $department) ($semesterName - $academicYear)</th></tr>');
+        '<tr><th colspan="9" class="hdr-subtitle">التقرير الإحصائي الشامل والتحليل البياني للمعدلات التراكمية (CGPA) - ${_cfg.levelNameAr} (شعبة $department) ($semesterName - $academicYear)</th></tr>');
     sb.writeln('</table>');
 
     sb.writeln('<table>');
@@ -2431,8 +2435,8 @@ class ReportService {
       'اسم الطالب',
       'الشعبة',
       'حالة القيد',
-      'إجمالي الساعات',
-      'المعدل التراكمي الحي (CGPA)',
+      'الساعات المكتسبة',
+      'المعدل التراكمي (CGPA)',
       'التقدير الأكاديمي',
       'المؤشر البياني للمعدل'
     ]) {
@@ -2442,33 +2446,31 @@ class ReportService {
 
     for (int i = 0; i < filtered.length; i++) {
       final st = filtered[i];
-      final summary = DatabaseService.calculateStudentAcademicSummary(st);
-      final liveCgpa = summary.liveCgpa;
       final rowBg = (i % 2 == 1) ? 'style="background-color: #F8FAFC;"' : '';
 
       String standingLabel = 'إنذار أكاديمي';
       String standingClass = 'tier-t5';
       String meterColor = '#EF4444';
-      if (liveCgpa >= 3.4) {
+      if (st.previousCgpa >= 3.4) {
         standingLabel = 'ممتاز';
         standingClass = 'tier-t1';
         meterColor = '#10B981';
-      } else if (liveCgpa >= 3.0) {
+      } else if (st.previousCgpa >= 3.0) {
         standingLabel = 'جيد جداً';
         standingClass = 'tier-t2';
         meterColor = '#2563EB';
-      } else if (liveCgpa >= 2.4) {
+      } else if (st.previousCgpa >= 2.4) {
         standingLabel = 'جيد';
         standingClass = 'tier-t3';
         meterColor = '#0D9488';
-      } else if (liveCgpa >= 2.0) {
+      } else if (st.previousCgpa >= 2.0) {
         standingLabel = 'مقبول';
         standingClass = 'tier-t4';
         meterColor = '#F59E0B';
       }
 
       final gpaPercent =
-          ((liveCgpa / 4.0) * 100).clamp(0.0, 100.0).toStringAsFixed(1);
+          ((st.previousCgpa / 4.0) * 100).clamp(0.0, 100.0).toStringAsFixed(1);
 
       sb.writeln('<tr $rowBg>');
       sb.writeln('<td style="font-weight:bold;">${i + 1}</td>');
@@ -2478,9 +2480,9 @@ class ReportService {
       sb.writeln('<td>${st.department}</td>');
       sb.writeln('<td>${st.status}</td>');
       sb.writeln(
-          '<td style="font-weight:bold;">${summary.totalCumEarned}</td>');
+          '<td style="font-weight:bold;">${st.previousEarnedHours}</td>');
       sb.writeln(
-          '<td class="$standingClass" style="mso-number-format:&quot;0.000&quot;; font-size:10.5pt;">${liveCgpa.toStringAsFixed(3)}</td>');
+          '<td class="$standingClass" style="mso-number-format:&quot;0.000&quot;; font-size:10.5pt;">${st.previousCgpa.toStringAsFixed(3)}</td>');
       sb.writeln('<td class="$standingClass">$standingLabel</td>');
       sb.writeln(
           '<td style="padding:4px 6px; text-align:right; background:#F8FAFC;">');
@@ -3333,7 +3335,9 @@ class ReportService {
               );
         final g = gradesMap[cName]?[st.id] ?? GradeEntry();
 
-        if (g.isAbsent || g.gradePoints == 0) {
+        if (g.isExemptFromGpa) continue;
+
+        if (g.isAbsent || g.isCheating || g.gradePoints == 0) {
           hasFailedCourse = true;
         }
 
@@ -3580,7 +3584,7 @@ class ReportService {
     sb.writeln('<th class="th-sec" style="width:14%;">أستاذ المقرر</th>');
     sb.writeln('<th class="th-stat" style="width:5%;">المسجلين</th>');
     sb.writeln('<th class="th-stat" style="width:5%;">الحضور</th>');
-    sb.writeln('<th class="th-stat" style="width:5%;">الغياب</th>');
+    sb.writeln('<th class="th-stat" style="width:5%;">الغياب/عذر</th>');
     sb.writeln('<th class="th-stat" style="width:5%;">الناجحين</th>');
     sb.writeln('<th class="th-stat" style="width:5%;">الراسبين</th>');
     sb.writeln('<th class="th-stat" style="width:7%;">نسبة النجاح</th>');
@@ -3606,7 +3610,7 @@ class ReportService {
         final g = courseGrades[st.id];
         if (g == null) continue;
 
-        if (g.isAbsent) {
+        if (g.isAbsent || g.isExemptFromGpa) {
           absent++;
         } else {
           attended++;
@@ -3704,8 +3708,7 @@ class ReportService {
       if (g != null && g.secretNumber != null) {
         secretEntries.add({
           'secret': g.secretNumber!,
-          'written': g.written60,
-          'isAbsent': g.isAbsent,
+          'writtenText': _formatWrittenCell(g),
         });
       }
     }
@@ -3765,11 +3768,7 @@ class ReportService {
     for (int i = 0; i < secretEntries.length; i++) {
       final entry = secretEntries[i];
       final rowBg = (i % 2 == 1) ? 'style="background-color: #F8FAFC;"' : '';
-      final writtenVal = entry['isAbsent'] == true
-          ? 'غ'
-          : (entry['written'] != null
-              ? (entry['written'] as double).toStringAsFixed(0)
-              : '');
+      final writtenVal = entry['writtenText'] ?? '';
 
       sb.writeln('<tr $rowBg>');
       sb.writeln('<td>${i + 1}</td>');
@@ -4129,12 +4128,12 @@ class ReportService {
             : null;
         final code = course?.code ?? cName;
         final g = gradesMap[cName]?[st.id];
-        final grd = (g != null && (g.written60 != null || g.isAbsent))
+        final grd = (g != null && (g.written60 != null || g.hasSpecialStatus))
             ? g.letterGrade
             : '-';
-        final cls = (grd == 'F' || grd == 'Abs')
+        final cls = (grd == 'F' || grd == 'Abs' || grd.contains('غش'))
             ? 'b-fail'
-            : (grd == '-' ? 'b-abs' : 'b-pass');
+            : ((grd == '-' || grd == 'IC' || grd == 'W') ? 'b-abs' : 'b-pass');
         badgesHtml.write('<span class="badge $cls">$code: <b>$grd</b></span>');
       }
 
@@ -4381,14 +4380,17 @@ class ReportService {
       'D+',
       'D',
       'F',
-      'Abs'
+      'Abs',
+      'IC',
+      'W',
+      'F (غش)'
     ];
     final Map<String, int> gradeCounts = {for (final k in gradeKeys) k: 0};
     int totalEvaluations = 0;
 
     gradesMap.forEach((_, sMap) {
       sMap.forEach((_, g) {
-        if (g.written60 != null || g.isAbsent) {
+        if (g.written60 != null || g.hasSpecialStatus) {
           final lg = g.letterGrade;
           if (gradeCounts.containsKey(lg)) {
             gradeCounts[lg] = gradeCounts[lg]! + 1;
@@ -4411,7 +4413,7 @@ class ReportService {
     sb.writeln(
         'table { width: 100%; border-collapse: collapse; margin-top: 10px; }');
     sb.writeln(
-        'th, td { border: 1pt solid #475569; padding: 6px 4px; text-align: center; font-size: 9.5pt; }');
+        'th, td { border: 1pt solid #475569; padding: 5px 3px; text-align: center; font-size: 9pt; }');
     sb.writeln('th { background: #1E3A8A; color: #FFFFFF; }');
     sb.writeln(
         '.sec-hdr { background: #F1F5F9; border-right: 4pt solid #1E3A8A; padding: 6px 10px; font-weight: 900; font-size: 11pt; color: #1E3A8A; margin-top: 14px; }');
@@ -4470,7 +4472,7 @@ class ReportService {
       final pct = totalEvaluations > 0
           ? ((gradeCounts[k]! / totalEvaluations) * 100).toStringAsFixed(1)
           : '0.0';
-      sb.writeln('<td style="font-size:8.5pt; color:#475569;">$pct%</td>');
+      sb.writeln('<td style="font-size:8pt; color:#475569;">$pct%</td>');
     }
     sb.writeln('</tr></tbody></table>');
 
@@ -4484,6 +4486,288 @@ class ReportService {
         '<div>يعتمد، عميد الكلية<br><span style="color:#1E3A8A;">${_cfg.deanName}</span></div>');
     sb.writeln(
         '<div>اعتماد رئيس الجامعة<br><span style="color:#1E3A8A;">${_cfg.presidentName}</span></div>');
+    sb.writeln('<div>$qrSvg</div>');
+    sb.writeln('</div>');
+
+    sb.writeln('</div></body></html>');
+    return sb.toString();
+  }
+
+  // =========================================================================
+  // 27. استخراج شهادة بيان درجات طالب من الأرشيف السنوي المقفل (Graduate Archive)
+  // =========================================================================
+  static String buildArchivedStudentTranscriptHtml({
+    required AcademicArchiveSnapshot archive,
+    required StudentRecord student,
+  }) {
+    final payload = archive.payload;
+    final coursesList = (payload['courses'] as List?)
+            ?.map((e) =>
+                CourseMetadata.fromJson(Map<String, dynamic>.from(e as Map)))
+            .toList() ??
+        [];
+
+    final Map<String, Map<int, GradeEntry>> archivedGrades = {};
+    if (payload['grades'] is Map) {
+      (payload['grades'] as Map).forEach((cName, sMap) {
+        if (sMap is Map) {
+          final Map<int, GradeEntry> inner = {};
+          sMap.forEach((sidKey, gVal) {
+            final sid = int.tryParse(sidKey.toString());
+            if (sid != null && gVal is Map) {
+              inner[sid] =
+                  GradeEntry.fromJson(Map<String, dynamic>.from(gVal));
+            }
+          });
+          archivedGrades[cName.toString()] = inner;
+        }
+      });
+    }
+
+    final baseHtml = buildStudentTranscriptHtml(
+      student: student,
+      courses: coursesList,
+      gradesMap: archivedGrades,
+      academicYear: archive.academicYear,
+      semesterName: '${archive.semesterName} [نسخة أرشيفية معتمدة]',
+    );
+
+    return baseHtml.replaceFirst(
+      'شهادة بيان درجات وتقديرات طالب',
+      'شهادة بيان درجات معتمدة (مستخرج رسمي من الأرشيف)',
+    );
+  }
+
+  // =========================================================================
+  // 28. تصدير شيت النتيجة العام (Excel) من الأرشيف السنوي المقفل
+  // =========================================================================
+  static String buildArchivedMasterExcelHtml({
+    required AcademicArchiveSnapshot archive,
+    String department = 'ALL',
+  }) {
+    final payload = archive.payload;
+    final studentsList = (payload['students'] as List?)
+            ?.map((e) =>
+                StudentRecord.fromJson(Map<String, dynamic>.from(e as Map)))
+            .toList() ??
+        [];
+    final coursesList = (payload['courses'] as List?)
+            ?.map((e) =>
+                CourseMetadata.fromJson(Map<String, dynamic>.from(e as Map)))
+            .toList() ??
+        [];
+
+    final Map<String, Map<int, GradeEntry>> archivedGrades = {};
+    if (payload['grades'] is Map) {
+      (payload['grades'] as Map).forEach((cName, sMap) {
+        if (sMap is Map) {
+          final Map<int, GradeEntry> inner = {};
+          sMap.forEach((sidKey, gVal) {
+            final sid = int.tryParse(sidKey.toString());
+            if (sid != null && gVal is Map) {
+              inner[sid] =
+                  GradeEntry.fromJson(Map<String, dynamic>.from(gVal));
+            }
+          });
+          archivedGrades[cName.toString()] = inner;
+        }
+      });
+    }
+
+    return buildMasterResultExcelHtml(
+      students: studentsList,
+      courses: coursesList,
+      gradesMap: archivedGrades,
+      academicYear: archive.academicYear,
+      semesterName: '${archive.semesterName} (أرشيف مقفل)',
+      department: department,
+    );
+  }
+
+  // =========================================================================
+  // 29. كشف مراجعة التخرج وإخلاء الطرف الأكاديمي (Graduation Audit - Excel)
+  // =========================================================================
+  static String buildGraduationAuditExcelHtml({
+    required String academicYear,
+    required String semesterName,
+    String department = 'ALL',
+  }) {
+    final results =
+        DatabaseService.runGraduationAudit(department: department);
+    final eligibleCount = results.where((r) => r.isEligible).length;
+    final pendingCount = results.length - eligibleCount;
+
+    final sb = StringBuffer();
+    sb.writeln('<html xmlns:o="urn:schemas-microsoft-com:office:office" '
+        'xmlns:x="urn:schemas-microsoft-com:office:excel" '
+        'xmlns="http://www.w3.org/TR/REC-html40" dir="rtl">');
+    sb.writeln(
+        '<head><meta http-equiv="Content-Type" content="text/html; charset=utf-8">');
+    sb.writeln(
+        '<!--[if gte mso 9]><xml><x:ExcelWorkbook><x:ExcelWorksheets><x:ExcelWorksheet>'
+        '<x:Name>تدقيق التخرج وإخلاء الطرف</x:Name>'
+        '<x:WorksheetOptions><x:DisplayRightToLeft/><x:Selected/></x:WorksheetOptions>'
+        '</x:ExcelWorksheet></x:ExcelWorksheets></x:ExcelWorkbook></xml><![endif]-->');
+    sb.writeln('<style>');
+    sb.writeln(
+        'body { font-family: "Segoe UI", Tahoma, Arial, sans-serif; direction: rtl; }');
+    sb.writeln(
+        'table { border-collapse: collapse; table-layout: fixed; width: 100%; margin-bottom: 18px; }');
+    sb.writeln(
+        'th, td { border: 0.5pt solid #94A3B8; text-align: center; vertical-align: middle; font-size: 10pt; padding: 6px 4px; }');
+    sb.writeln(
+        '.hdr-title { background-color: #065F46; color: #FFFFFF; font-size: 15pt; font-weight: bold; height: 38px; }');
+    sb.writeln(
+        '.hdr-sub { background-color: #0F172A; color: #F59E0B; font-size: 11.5pt; font-weight: bold; height: 28px; }');
+    sb.writeln(
+        '.th-sec { background-color: #1E3A8A; color: #FFFFFF; font-weight: bold; font-size: 10.5pt; }');
+    sb.writeln(
+        '.kpi-lbl { background-color: #E2E8F0; font-weight: bold; color: #475569; }');
+    sb.writeln(
+        '.kpi-val { background-color: #ECFDF5; font-weight: 900; font-size: 11.5pt; color: #065F46; }');
+    sb.writeln(
+        '.st-ok { background-color: #D1FAE5; color: #065F46; font-weight: bold; }');
+    sb.writeln(
+        '.st-no { background-color: #FEE2E2; color: #991B1B; font-weight: bold; }');
+    sb.writeln('</style></head><body>');
+
+    sb.writeln('<table>');
+    sb.writeln(
+        '<tr><th colspan="8" class="hdr-title">${_cfg.universityNameAr} - ${_cfg.facultyNameAr}</th></tr>');
+    sb.writeln(
+        '<tr><th colspan="8" class="hdr-sub">كشف مراجعة متطلبات التخرج وإخلاء الطرف الأكاديمي (${_cfg.levelNameAr} - شعبة $department) - $semesterName ($academicYear)</th></tr>');
+    sb.writeln('</table>');
+
+    sb.writeln('<table><tr>');
+    sb.writeln(
+        '<td class="kpi-lbl">إجمالي المفحوصين</td><td class="kpi-val">${results.length} طالب</td>');
+    sb.writeln(
+        '<td class="kpi-lbl">المؤهلون للتخرج</td><td class="kpi-val" style="color:#059669;">$eligibleCount خريج</td>');
+    sb.writeln(
+        '<td class="kpi-lbl">غير مستوفين للشروط</td><td class="kpi-val" style="background:#FEF2F2; color:#DC2626;">$pendingCount طالب</td>');
+    sb.writeln(
+        '<td class="kpi-lbl">شرط التخرج</td><td class="kpi-val">${_cfg.requiredGraduationHours}س / CGPA ≥ ${_cfg.minGraduationCgpa.toStringAsFixed(2)}</td>');
+    sb.writeln('</tr></table>');
+
+    sb.writeln('<table><thead><tr>');
+    for (final h in [
+      'م',
+      'رقم الجلوس',
+      'اسم الطالب',
+      'الشعبة',
+      'الساعات المكتسبة',
+      'الساعات المتبقية',
+      'المعدل التراكمي النهائي (CGPA)',
+      'موقف التخرج وإخلاء الطرف'
+    ]) {
+      sb.writeln('<th class="th-sec">$h</th>');
+    }
+    sb.writeln('</tr></thead><tbody>');
+
+    for (int i = 0; i < results.length; i++) {
+      final r = results[i];
+      final cls = r.isEligible ? 'st-ok' : 'st-no';
+      sb.writeln('<tr>');
+      sb.writeln('<td>${i + 1}</td>');
+      sb.writeln('<td style="font-weight:bold; color:#1E3A8A;">${r.student.id}</td>');
+      sb.writeln(
+          '<td style="text-align:right; font-weight:bold; padding-right:8px;">${r.student.name}</td>');
+      sb.writeln('<td>${r.student.department}</td>');
+      sb.writeln('<td><b>${r.totalEarnedHours} / ${r.requiredHours}</b></td>');
+      sb.writeln('<td>${r.remainingHours}</td>');
+      sb.writeln(
+          '<td class="$cls" style="mso-number-format:&quot;0.000&quot;;">${r.liveCgpa.toStringAsFixed(3)}</td>');
+      sb.writeln('<td class="$cls">${r.statusLabel}</td>');
+      sb.writeln('</tr>');
+    }
+    sb.writeln('</tbody></table>');
+
+    sb.writeln('<br><br>');
+    sb.writeln(
+        '<table style="width:100%; border:none; border-collapse:separate; border-spacing:15px;"><tr>');
+    sb.writeln(
+        '<td style="border:1.5pt solid #CBD5E1; border-radius:8px; padding:10px; background:#F8FAFC; text-align:center;">'
+        '<span style="font-size:9pt; color:#64748B; font-weight:bold;">رئيس لجنة الكنترول</span><br><br>'
+        '<span style="font-size:11pt; font-weight:bold; color:#0F172A;">${_cfg.controlHeadName}</span></td>');
+    sb.writeln(
+        '<td style="border:1.5pt solid #CBD5E1; border-radius:8px; padding:10px; background:#F8FAFC; text-align:center;">'
+        '<span style="font-size:9pt; color:#64748B; font-weight:bold;">وكيل الكلية لشئون التعليم والطلاب</span><br><br>'
+        '<span style="font-size:11pt; font-weight:bold; color:#0F172A;">${_cfg.viceDeanName}</span></td>');
+    sb.writeln(
+        '<td style="border:2pt solid #059669; border-radius:8px; padding:10px; background:#ECFDF5; text-align:center;">'
+        '<span style="font-size:9pt; color:#065F46; font-weight:bold;">يعتمد، عميد الكلية</span><br><br>'
+        '<span style="font-size:11.5pt; font-weight:bold; color:#065F46;">${_cfg.deanName}</span></td>');
+    sb.writeln('</tr></table>');
+
+    sb.writeln('</body></html>');
+    return sb.toString();
+  }
+
+  // =========================================================================
+  // 30. كشف مراجعة التخرج وإخلاء الطرف الأكاديمي للطباعة (HTML/PDF + QR Code)
+  // =========================================================================
+  static String buildGraduationAuditPrintHtml({
+    required String academicYear,
+    required String semesterName,
+    String department = 'ALL',
+  }) {
+    final results =
+        DatabaseService.runGraduationAudit(department: department);
+    final eligibleCount = results.where((r) => r.isEligible).length;
+    final qrSvg = buildVerificationQrSvg(
+      'GRAD_AUDIT|${_cfg.levelNameAr}|$academicYear|ELIGIBLE:$eligibleCount/${results.length}',
+      size: 56,
+    );
+
+    final sb = StringBuffer();
+    sb.writeln(
+        '<!DOCTYPE html><html dir="rtl" lang="ar"><head><meta charset="utf-8">');
+    sb.writeln('<title>كشف تدقيق التخرج وإخلاء الطرف الأكاديمي</title>');
+    sb.writeln('<style>');
+    sb.writeln('@page { size: A4 portrait; margin: 12mm; }');
+    sb.writeln(
+        'body { font-family: "Segoe UI", Tahoma, Cairo, sans-serif; direction: rtl; margin: 0; padding: 10px; color: #0F172A; background: #FFFFFF; }');
+    sb.writeln(
+        '.frame { border: 2.5pt solid #065F46; border-radius: 12px; padding: 16px; }');
+    sb.writeln(
+        'table { width: 100%; border-collapse: collapse; margin-top: 10px; }');
+    sb.writeln(
+        'th, td { border: 1pt solid #475569; padding: 6px 4px; text-align: center; font-size: 9.5pt; }');
+    sb.writeln('th { background: #1E3A8A; color: #FFFFFF; }');
+    sb.writeln(
+        '@media print { button { display: none; } body { padding: 0; } }');
+    sb.writeln('</style></head><body><div class="frame">');
+
+    sb.writeln(ControlLogos.buildOfficialHeaderHtml(
+      reportTitle: 'كشف تدقيق متطلبات التخرج وإخلاء الطرف الأكاديمي',
+      academicYear: academicYear,
+      semesterName: semesterName,
+      subTitle:
+          'الحد الأدنى للتخرج: ${_cfg.requiredGraduationHours} ساعة معتمدة بمعدل تراكمي لا يقل عن ${_cfg.minGraduationCgpa.toStringAsFixed(2)}',
+      badgeLabel:
+          'المؤهلون للتخرج: $eligibleCount من أصل ${results.length} طالب (شعبة $department)',
+      badgeColor: '#059669',
+    ));
+
+    sb.writeln(
+        '<table><thead><tr><th>م</th><th>رقم الجلوس</th><th>اسم الطالب</th><th>الشعبة</th><th>الساعات المكتسبة</th><th>CGPA النهائي</th><th>موقف التخرج وإخلاء الطرف</th></tr></thead><tbody>');
+    for (int i = 0; i < results.length; i++) {
+      final r = results[i];
+      final bg = r.isEligible ? '#ECFDF5' : '#FEF2F2';
+      final color = r.isEligible ? '#065F46' : '#991B1B';
+      sb.writeln(
+          '<tr style="background:$bg;"><td>${i + 1}</td><td><b>${r.student.id}</b></td><td style="text-align:right; padding-right:6px;"><b>${r.student.name}</b></td><td>${r.student.department}</td><td><b>${r.totalEarnedHours} / ${r.requiredHours}</b></td><td><b>${r.liveCgpa.toStringAsFixed(3)}</b></td><td style="color:$color;"><b>${r.statusLabel}</b></td></tr>');
+    }
+    sb.writeln('</tbody></table>');
+
+    sb.writeln(
+        '<div style="display:flex; justify-content:space-between; align-items:center; margin-top:22px; padding-top:12px; border-top:1.5pt solid #CBD5E1; text-align:center; font-weight:bold; font-size:10pt;">');
+    sb.writeln(
+        '<div>رئيس لجنة الكنترول<br><span style="color:#1E3A8A;">${_cfg.controlHeadName}</span></div>');
+    sb.writeln(
+        '<div>وكيل الكلية لشئون التعليم والطلاب<br><span style="color:#1E3A8A;">${_cfg.viceDeanName}</span></div>');
+    sb.writeln(
+        '<div>يعتمد، عميد الكلية<br><span style="color:#065F46;">${_cfg.deanName}</span></div>');
     sb.writeln('<div>$qrSvg</div>');
     sb.writeln('</div>');
 

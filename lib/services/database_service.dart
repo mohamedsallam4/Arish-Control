@@ -1,6 +1,7 @@
 // lib/services/database_service.dart
 import 'dart:convert';
 import 'dart:math';
+import 'dart:typed_data';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/control_models.dart';
@@ -8,6 +9,103 @@ import '../data/seed_level3_data.dart';
 import 'storage_helper.dart';
 import 'file_download_helper.dart';
 import 'supabase_service.dart';
+
+typedef StudentAcademicSummary = ({
+  double semGpa,
+  int semEarnedHours,
+  int semRegisteredHours,
+  double liveCgpa,
+  int totalCumEarned,
+  int failedCoursesCount,
+  String standingLabel,
+});
+
+/// خوارزمية التشفير القياسية SHA-256 بدون اعتماديات خارجية لتأمين الرموز السرية
+class _Sha256Helper {
+  static const List<int> _k = [
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1,
+    0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
+    0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786,
+    0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147,
+    0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
+    0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
+    0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a,
+    0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
+    0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+  ];
+
+  static int _rotr(int x, int n) =>
+      ((x & 0xffffffff) >>> n) | ((x << (32 - n)) & 0xffffffff);
+
+  static String hash(String input) {
+    final msgBytes = utf8.encode(input);
+    final bitLen = msgBytes.length * 8;
+
+    final padLen = ((msgBytes.length + 8) ~/ 64 + 1) * 64;
+    final padded = Uint8List(padLen);
+    padded.setRange(0, msgBytes.length, msgBytes);
+    padded[msgBytes.length] = 0x80;
+
+    final bd = ByteData.sublistView(padded);
+    bd.setUint32(padLen - 8, (bitLen ~/ 0x100000000) & 0xffffffff, Endian.big);
+    bd.setUint32(padLen - 4, bitLen & 0xffffffff, Endian.big);
+
+    final h = <int>[
+      0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+      0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19
+    ];
+
+    final w = Uint32List(64);
+    for (int offset = 0; offset < padLen; offset += 64) {
+      for (int i = 0; i < 16; i++) {
+        w[i] = bd.getUint32(offset + i * 4, Endian.big);
+      }
+      for (int i = 16; i < 64; i++) {
+        final s0 =
+            _rotr(w[i - 15], 7) ^ _rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+        final s1 =
+            _rotr(w[i - 2], 17) ^ _rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+        w[i] = (w[i - 16] + s0 + w[i - 7] + s1) & 0xffffffff;
+      }
+
+      int a = h[0], b = h[1], c = h[2], d = h[3];
+      int e = h[4], f = h[5], g = h[6], hh = h[7];
+
+      for (int i = 0; i < 64; i++) {
+        final S1 = _rotr(e, 6) ^ _rotr(e, 11) ^ _rotr(e, 25);
+        final ch = (e & f) ^ ((~e & 0xffffffff) & g);
+        final temp1 = (hh + S1 + ch + _k[i] + w[i]) & 0xffffffff;
+        final S0 = _rotr(a, 2) ^ _rotr(a, 13) ^ _rotr(a, 22);
+        final maj = (a & b) ^ (a & c) ^ (b & c);
+        final temp2 = (S0 + maj) & 0xffffffff;
+
+        hh = g;
+        g = f;
+        f = e;
+        e = (d + temp1) & 0xffffffff;
+        d = c;
+        c = b;
+        b = a;
+        a = (temp1 + temp2) & 0xffffffff;
+      }
+
+      h[0] = (h[0] + a) & 0xffffffff;
+      h[1] = (h[1] + b) & 0xffffffff;
+      h[2] = (h[2] + c) & 0xffffffff;
+      h[3] = (h[3] + d) & 0xffffffff;
+      h[4] = (h[4] + e) & 0xffffffff;
+      h[5] = (h[5] + f) & 0xffffffff;
+      h[6] = (h[6] + g) & 0xffffffff;
+      h[7] = (h[7] + hh) & 0xffffffff;
+    }
+
+    return h
+        .map((v) => (v & 0xffffffff).toRadixString(16).padLeft(8, '0'))
+        .join();
+  }
+}
 
 class DatabaseService {
   static const String _profilesIndexKey = 'arish_control_profiles_index_v1';
@@ -23,6 +121,10 @@ class DatabaseService {
   static List<StudentRecord> _students = [];
   static Map<String, Map<int, GradeEntry>> _gradesMap = {};
   static List<GradeAppealEntry> _appeals = [];
+  static List<AcademicArchiveSnapshot> _archives = [];
+
+  /// ذاكرة التخزين المؤقتة لمعدلات الطلاب لتسريع الأداء ومنع إعادة الحساب المتكرر
+  static final Map<int, StudentAcademicSummary> _summaryCache = {};
 
   static String _academicYear = '2025/2026';
   static String _semesterName = 'الفصل الدراسي الأول (الخريف)';
@@ -46,6 +148,29 @@ class DatabaseService {
   static String? get lockedBy => _lockedBy;
   static String? get lockReason => _lockReason;
 
+  static void invalidateSummaryCache([int? studentId]) {
+    if (studentId != null) {
+      _summaryCache.remove(studentId);
+    } else {
+      _summaryCache.clear();
+    }
+  }
+
+  static String hashPinSha256(String rawPin) =>
+      _Sha256Helper.hash(rawPin.trim());
+
+  static bool _matchesStoredPin(String inputPin, String storedPin) {
+    final cleanInput = inputPin.trim();
+    final cleanStored = storedPin.trim();
+    if (cleanInput.isEmpty || cleanStored.isEmpty) return false;
+    // دعم الرموز المشفرة بـ SHA-256 (64 خانة) والرموز الأولية قبل التعديل
+    if (cleanStored.length == 64 &&
+        RegExp(r'^[0-9a-f]{64}$').hasMatch(cleanStored)) {
+      return _Sha256Helper.hash(cleanInput) == cleanStored;
+    }
+    return cleanInput == cleanStored;
+  }
+
   static int get activeMercyGrantsCount {
     int count = 0;
     _gradesMap.forEach((_, grades) {
@@ -58,6 +183,7 @@ class DatabaseService {
 
   // ==================== التهيئة وإدارة الكنترولات ====================
   static Future<void> initializeDatabase() async {
+    _summaryCache.clear();
     try {
       final prefs = await SharedPreferences.getInstance();
       final rawIndex =
@@ -130,7 +256,6 @@ class DatabaseService {
     await _loadProfileStorage(_activeProfile!);
   }
 
-  /// إزالة أي حسابات كنترول مكررة تشترك في نفس storageKey أو id مع الحفاظ على الحسابات المخصصة
   static bool _deduplicateProfiles() {
     final int beforeCount = _profiles.length;
     final Map<String, ControlProfile> uniqueByKey = {};
@@ -141,7 +266,6 @@ class DatabaseService {
         uniqueByKey[key] = p;
       } else {
         final existing = uniqueByKey[key]!;
-        // تفضيل المعرّف القياسي المعتمد (*_default) لتوحيد الربط مع بوابة الطلاب
         if (!existing.id.endsWith('_default') && p.id.endsWith('_default')) {
           uniqueByKey[key] = p;
         }
@@ -201,15 +325,15 @@ class DatabaseService {
     switch (role) {
       case ControlRole.head:
         valid = profile.username.trim().toLowerCase() == cleanUser &&
-            profile.pin.trim() == cleanPin;
+            _matchesStoredPin(cleanPin, profile.pin);
         break;
       case ControlRole.operator:
         valid = profile.operatorUsername.trim().toLowerCase() == cleanUser &&
-            profile.operatorPin.trim() == cleanPin;
+            _matchesStoredPin(cleanPin, profile.operatorPin);
         break;
       case ControlRole.auditor:
         valid = profile.auditorUsername.trim().toLowerCase() == cleanUser &&
-            profile.auditorPin.trim() == cleanPin;
+            _matchesStoredPin(cleanPin, profile.auditorPin);
         break;
     }
 
@@ -237,6 +361,21 @@ class DatabaseService {
     return true;
   }
 
+  /// التحقق من الرمز التأميني عند القفل التلقائي أو التشميع أو التظلمات (بدون تجاوز ثابت)
+  static bool verifyActiveUserPin(String pin) {
+    if (_activeProfile == null) return false;
+    switch (_activeRole) {
+      case ControlRole.head:
+        return _matchesStoredPin(pin, _activeProfile!.pin);
+      case ControlRole.operator:
+        return _matchesStoredPin(pin, _activeProfile!.operatorPin) ||
+            _matchesStoredPin(pin, _activeProfile!.pin);
+      case ControlRole.auditor:
+        return _matchesStoredPin(pin, _activeProfile!.auditorPin) ||
+            _matchesStoredPin(pin, _activeProfile!.pin);
+    }
+  }
+
   static Future<ControlProfile> createNewControlProfile({
     required String title,
     required String levelName,
@@ -257,7 +396,7 @@ class DatabaseService {
       levelName: levelName,
       levelNumber: levelNumber,
       username: username,
-      pin: pin,
+      pin: hashPinSha256(pin),
       storageKey: storageKey,
       createdAt: dateStr,
       useSeedData: false,
@@ -307,20 +446,25 @@ class DatabaseService {
     if (_activeProfile == null || _activeRole != ControlRole.head) return;
     _activeProfile!.title = newTitle.trim();
     _activeProfile!.username = newUsername.trim();
-    if (newPin.trim().isNotEmpty) {
-      _activeProfile!.pin = newPin.trim();
+    if (newPin.trim().isNotEmpty &&
+        newPin.trim() != _activeProfile!.pin.trim()) {
+      _activeProfile!.pin = hashPinSha256(newPin.trim());
     }
     if (newOperatorUser != null && newOperatorUser.trim().isNotEmpty) {
       _activeProfile!.operatorUsername = newOperatorUser.trim();
     }
-    if (newOperatorPin != null && newOperatorPin.trim().isNotEmpty) {
-      _activeProfile!.operatorPin = newOperatorPin.trim();
+    if (newOperatorPin != null &&
+        newOperatorPin.trim().isNotEmpty &&
+        newOperatorPin.trim() != _activeProfile!.operatorPin.trim()) {
+      _activeProfile!.operatorPin = hashPinSha256(newOperatorPin.trim());
     }
     if (newAuditorUser != null && newAuditorUser.trim().isNotEmpty) {
       _activeProfile!.auditorUsername = newAuditorUser.trim();
     }
-    if (newAuditorPin != null && newAuditorPin.trim().isNotEmpty) {
-      _activeProfile!.auditorPin = newAuditorPin.trim();
+    if (newAuditorPin != null &&
+        newAuditorPin.trim().isNotEmpty &&
+        newAuditorPin.trim() != _activeProfile!.auditorPin.trim()) {
+      _activeProfile!.auditorPin = hashPinSha256(newAuditorPin.trim());
     }
 
     final idx = _profiles.indexWhere((p) => p.id == _activeProfile!.id);
@@ -334,9 +478,9 @@ class DatabaseService {
     }
 
     logAudit(
-      action: 'تحديث بيانات الدخول والصلاحيات',
+      action: '🔐 تحديث بيانات الدخول وتشفير الرموز (SHA-256)',
       details:
-          'تم تحديث بيانات حساب الكنترول [${_activeProfile!.title}] والأدوار الوظيفية',
+          'تم تحديث بيانات حساب الكنترول [${_activeProfile!.title}] وتأمين كلمات المرور بتشفير SHA-256.',
     );
   }
 
@@ -348,6 +492,8 @@ class DatabaseService {
     _lockReason = null;
     _auditLogs = [];
     _appeals = [];
+    _archives = [];
+    _summaryCache.clear();
 
     String? raw;
     try {
@@ -366,7 +512,6 @@ class DatabaseService {
       } catch (_) {}
     }
 
-    // تهيئة افتراضية في حالة عدم وجود تخزين سابق
     _settings = InstitutionSettings.defaultSettings(
       levelNameAr: profile.levelName,
       levelNumber: profile.levelNumber,
@@ -385,6 +530,7 @@ class DatabaseService {
   }
 
   static void _applyPayloadMap(Map<String, dynamic> data) {
+    _summaryCache.clear();
     _academicYear = data['academicYear']?.toString() ?? '2025/2026';
     _semesterName =
         data['semesterName']?.toString() ?? 'الفصل الدراسي الأول (الخريف)';
@@ -414,6 +560,13 @@ class DatabaseService {
           .toList();
     } else {
       _appeals = [];
+    }
+
+    if (data['archives'] is List) {
+      _archives = (data['archives'] as List)
+          .map((e) => AcademicArchiveSnapshot.fromJson(
+              Map<String, dynamic>.from(e as Map)))
+          .toList();
     }
 
     if (data['courses'] is List) {
@@ -484,11 +637,81 @@ class DatabaseService {
 
   static List<GradeAppealEntry> getAppeals() => List.unmodifiable(_appeals);
 
+  static List<AcademicArchiveSnapshot> getArchives() =>
+      List.unmodifiable(_archives);
+
+  // ==================== الأرشيف السنوي المقفل ====================
+  static AcademicArchiveSnapshot? archiveCurrentTermSnapshot({
+    required String archiveTitle,
+    required String actor,
+  }) {
+    if (!_activeRole.canLockOrUnlock) return null;
+
+    final now = DateTime.now();
+    final timeStr =
+        '${now.year}/${now.month.toString().padLeft(2, '0')}/${now.day.toString().padLeft(2, '0')} ${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
+    final archiver = actor.trim().isEmpty ? _settings.controlHeadName : actor.trim();
+
+    final rawPayload = buildExportPayloadMap(_academicYear, _semesterName);
+    rawPayload.remove('archives');
+    rawPayload['isResultLocked'] = true;
+    final deepClonedPayload =
+        Map<String, dynamic>.from(jsonDecode(jsonEncode(rawPayload)) as Map);
+
+    final finalTitle = archiveTitle.trim().isEmpty
+        ? 'أرشيف $_academicYear — $_semesterName (${_settings.levelNameAr})'
+        : archiveTitle.trim();
+
+    final snapshot = AcademicArchiveSnapshot(
+      id: 'arch_${now.millisecondsSinceEpoch}',
+      archiveTitle: finalTitle,
+      academicYear: _academicYear,
+      semesterName: _semesterName,
+      levelNameAr: _settings.levelNameAr,
+      archivedAt: timeStr,
+      archivedBy: archiver,
+      studentsCount: _students.length,
+      coursesCount: _courses.length,
+      payload: deepClonedPayload,
+    );
+
+    _archives.insert(0, snapshot);
+    logAudit(
+      action: '🗄️ أرشفة عام/فصل دراسي مقفل',
+      details:
+          'تم حفظ نسخة تاريخية مقفلة للقراءة فقط: [$finalTitle] (${_students.length} طالب، ${_courses.length} مقرر) بواسطة [$archiver]',
+      actor: archiver,
+    );
+    _autoSave();
+    return snapshot;
+  }
+
+  static bool deleteArchiveSnapshot({
+    required String archiveId,
+    required String pin,
+  }) {
+    if (!_activeRole.canLockOrUnlock || !_verifySecurityPin(pin)) {
+      return false;
+    }
+    final before = _archives.length;
+    _archives.removeWhere((a) => a.id == archiveId);
+    if (_archives.length < before) {
+      logAudit(
+        action: '🗑️ حذف سجل من الأرشيف',
+        details: 'تم حذف سجل أرشيفي رقم [$archiveId] بتصريح رئيس الكنترول.',
+      );
+      _autoSave();
+      return true;
+    }
+    return false;
+  }
+
   // ==================== تحديث إعدادات المؤسسة ====================
   static Future<void> updateInstitutionSettings(
       InstitutionSettings newSettings) async {
     if (!_activeRole.canEditStructure) return;
     _settings = newSettings;
+    _summaryCache.clear();
     if (_activeProfile != null) {
       _activeProfile!.levelName = newSettings.levelNameAr;
       _activeProfile!.levelNumber = newSettings.levelNumber;
@@ -502,21 +725,20 @@ class DatabaseService {
     _autoSave();
   }
 
-  // ==================== محرك حساب المعدل الفصلي والتراكمي الحي ====================
-  static ({
-    double semGpa,
-    int semEarnedHours,
-    int semRegisteredHours,
-    double liveCgpa,
-    int totalCumEarned,
-    int failedCoursesCount,
-    String standingLabel,
-  }) calculateStudentAcademicSummary(StudentRecord student) {
+  // ==================== محرك حساب المعدل الفصلي والتراكمي الحي (Memoized O(1)) ====================
+  static StudentAcademicSummary calculateStudentAcademicSummary(
+      StudentRecord student) {
+    final cached = _summaryCache[student.id];
+    if (cached != null) {
+      return cached;
+    }
+
     int semRegHours = 0;
     int semEarnedHours = 0;
     int gpaWeightHours = 0;
     double semQualityPoints = 0.0;
     int failedCoursesCount = 0;
+    int incompleteCount = 0;
 
     for (final cName in student.enrolledCourses) {
       if (_courses.isEmpty) continue;
@@ -527,11 +749,19 @@ class DatabaseService {
       semRegHours += course.creditHours;
 
       final g = _gradesMap[cName]?[student.id];
-      if (g != null && (g.written60 != null || g.isAbsent)) {
+      if (g != null && (g.written60 != null || g.hasSpecialStatus)) {
+        // استبعاد مقررات غير مكتمل (IC) والانسحاب الرسمي (W) من مقام المعدل
+        if (g.isExemptFromGpa) {
+          if (g.isIncomplete) incompleteCount++;
+          continue;
+        }
+
         final isGeneral =
             course.isGeneralRequirement || course.courseType == 'GENERAL';
         if (isGeneral) {
-          if (!g.isAbsent && g.total100 >= 60.0 && g.passedWrittenThreshold) {
+          if (!g.hasSpecialStatus &&
+              g.total100 >= 60.0 &&
+              g.passedWrittenThreshold) {
             semEarnedHours += course.creditHours;
           } else {
             failedCoursesCount++;
@@ -563,13 +793,15 @@ class DatabaseService {
       standing = 'إنذار أكاديمي (CGPA < 2.00)';
     } else if (failedCoursesCount > 0) {
       standing = 'منقول بمواد ($failedCoursesCount)';
+    } else if (incompleteCount > 0) {
+      standing = 'مؤجل / غير مكتمل ($incompleteCount IC)';
     } else if (liveCgpa >= 3.4) {
       standing = 'ممتاز مع مرتبة الشرف';
     } else if (liveCgpa >= 3.0) {
       standing = 'جيد جداً (لائحة الشرف)';
     }
 
-    return (
+    final summary = (
       semGpa: semGpa,
       semEarnedHours: semEarnedHours,
       semRegisteredHours:
@@ -579,6 +811,197 @@ class DatabaseService {
       failedCoursesCount: failedCoursesCount,
       standingLabel: standing,
     );
+
+    _summaryCache[student.id] = summary;
+    return summary;
+  }
+
+  // ==================== الفاحص الذكي قبل التشميع (Pre-Lock Anomaly Detector) ====================
+  static List<PreLockAnomaly> runPreLockAnomalyAudit() {
+    final List<PreLockAnomaly> anomalies = [];
+
+    if (_courses.isEmpty) {
+      anomalies.add(PreLockAnomaly(
+        severity: 'CRITICAL',
+        category: 'الهيكل الأكاديمي',
+        title: 'لا توجد مقررات دراسية مضافة',
+        details: 'قاعدة البيانات الحالية لا تحتوي على أي مقررات مطروحة.',
+      ));
+    }
+
+    if (_students.isEmpty) {
+      anomalies.add(PreLockAnomaly(
+        severity: 'CRITICAL',
+        category: 'قيد الطلاب',
+        title: 'لا يوجد طلاب مقيدون',
+        details: 'قاعدة البيانات الحالية لا تحتوي على أي طلاب.',
+      ));
+    }
+
+    for (final course in _courses) {
+      final enrolled = _students
+          .where((s) => s.enrolledCourses.contains(course.name))
+          .toList();
+      if (enrolled.isEmpty) continue;
+
+      final courseGrades = _gradesMap[course.name] ?? {};
+      int ungradedCount = 0;
+      int zeroCwHighWrittenCount = 0;
+      int secretAssignedCount = 0;
+      int missingSecretCount = 0;
+      final Set<int> seenSecrets = {};
+      int duplicateSecrets = 0;
+      int gradedPresentCount = 0;
+      int passedCount = 0;
+
+      for (final st in enrolled) {
+        final g = courseGrades[st.id];
+        if (g != null && g.secretNumber != null) {
+          secretAssignedCount++;
+          if (!seenSecrets.add(g.secretNumber!)) {
+            duplicateSecrets++;
+          }
+        } else {
+          missingSecretCount++;
+        }
+
+        if (g == null || (!g.hasSpecialStatus && g.written60 == null)) {
+          ungradedCount++;
+          continue;
+        }
+
+        if (!g.hasSpecialStatus && g.written60 != null) {
+          gradedPresentCount++;
+          if (g.gradePoints > 0) passedCount++;
+
+          // اكتشاف التضارب المنطقي: تحريري مرتفع >= 45 مع أعمال سنة 0
+          if (g.written60! >= 45.0 && g.courseworkTotal40 == 0.0) {
+            zeroCwHighWrittenCount++;
+          }
+        }
+      }
+
+      if (ungradedCount > 0) {
+        anomalies.add(PreLockAnomaly(
+          severity: 'CRITICAL',
+          category: 'اكتمال الرصد',
+          title: 'درجات غير مرصودة في مقرر [${course.code} - ${course.name}]',
+          details:
+              'يوجد عدد ($ungradedCount) طالب من أصل (${enrolled.length}) لم تُرصد لهم درجة التحريري ولم يُحدد لهم حالة (غ / IC / W).',
+        ));
+      }
+
+      if (zeroCwHighWrittenCount > 0) {
+        anomalies.add(PreLockAnomaly(
+          severity: 'WARNING',
+          category: 'تضارب منطقي',
+          title: 'تحريري مرتفع مع أعمال سنة صفر في [${course.code}]',
+          details:
+              'يوجد ($zeroCwHighWrittenCount) طالب حاصل على ≥ 45/60 في التحريري بينما أعمال سنته (0/40) — يرجى التأكد من عدم نسيان شيت أعمال السنة.',
+        ));
+      }
+
+      if (secretAssignedCount > 0 && missingSecretCount > 0) {
+        anomalies.add(PreLockAnomaly(
+          severity: 'WARNING',
+          category: 'الأرقام السرية',
+          title: 'أرقام سرية ناقصة في مقرر [${course.code}]',
+          details:
+              'تم ترقيم ($secretAssignedCount) طالب سرياً ولكن يوجد ($missingSecretCount) طالب بدون رقم سري.',
+        ));
+      }
+
+      if (duplicateSecrets > 0) {
+        anomalies.add(PreLockAnomaly(
+          severity: 'CRITICAL',
+          category: 'الأرقام السرية',
+          title: 'تكرار في الأرقام السرية بمقرر [${course.code}]',
+          details:
+              'تم رصد عدد ($duplicateSecrets) رقم سري مكرر داخل نفس المقرر! يرجى إعادة توليد الأرقام السرية.',
+        ));
+      }
+
+      if (gradedPresentCount >= 5) {
+        final passRate = (passedCount / gradedPresentCount) * 100;
+        if (passRate < 40.0 || passRate == 100.0) {
+          anomalies.add(PreLockAnomaly(
+            severity: 'INFO',
+            category: 'مؤشر الجودة',
+            title:
+                'نسبة نجاح غير اعتيادية (${passRate.toStringAsFixed(1)}%) في [${course.code}]',
+            details:
+                'ناجحون: $passedCount من أصل $gradedPresentCount حاضر — يُنصح بمراجعة إحصائيات المقرر قبل الاعتماد.',
+          ));
+        }
+      }
+    }
+
+    return anomalies;
+  }
+
+  // ==================== مدقق متطلبات التخرج (Graduation Audit Engine) ====================
+  static List<GraduationAuditResult> runGraduationAudit(
+      {String department = 'ALL'}) {
+    final targetStudents = getStudents(department: department);
+    final int reqHours = _settings.requiredGraduationHours;
+    final double minCgpa = _settings.minGraduationCgpa;
+    final List<GraduationAuditResult> results = [];
+
+    for (final st in targetStudents) {
+      final summary = calculateStudentAcademicSummary(st);
+      final List<String> unpassed = [];
+
+      for (final cName in st.enrolledCourses) {
+        final g = _gradesMap[cName]?[st.id];
+        if (g != null &&
+            (g.isAbsent ||
+                g.isCheating ||
+                g.isIncomplete ||
+                (g.written60 != null &&
+                    !g.isWithdrawn &&
+                    g.gradePoints == 0))) {
+          unpassed.add('$cName (${g.letterGrade})');
+        }
+      }
+
+      final int remaining =
+          (reqHours - summary.totalCumEarned).clamp(0, reqHours);
+      final bool hoursOk = summary.totalCumEarned >= reqHours;
+      final bool cgpaOk = summary.liveCgpa >= minCgpa;
+      final bool coursesOk = unpassed.isEmpty;
+      final bool eligible = hoursOk && cgpaOk && coursesOk;
+
+      String statusLabel = 'مؤهل للتخرج (مستوفٍ لكافة الشروط)';
+      if (!eligible) {
+        final reasons = <String>[];
+        if (!hoursOk) reasons.add('متبقٍ $remaining ساعة');
+        if (!cgpaOk) {
+          reasons.add('المعدل أقل من ${minCgpa.toStringAsFixed(2)}');
+        }
+        if (!coursesOk) reasons.add('رسوب/تأجيل في ${unpassed.length} مقرر');
+        statusLabel = 'غير مستوفٍ (${reasons.join(" • ")})';
+      }
+
+      results.add(GraduationAuditResult(
+        student: st,
+        totalEarnedHours: summary.totalCumEarned,
+        requiredHours: reqHours,
+        remainingHours: remaining,
+        liveCgpa: summary.liveCgpa,
+        unpassedCourses: unpassed,
+        isEligible: eligible,
+        statusLabel: statusLabel,
+      ));
+    }
+
+    results.sort((a, b) {
+      if (a.isEligible != b.isEligible) {
+        return a.isEligible ? -1 : 1;
+      }
+      return b.liveCgpa.compareTo(a.liveCgpa);
+    });
+
+    return results;
   }
 
   // ==================== محرك قواعد الرأفة والرفع التلقائي الذكي ====================
@@ -599,7 +1022,11 @@ class DatabaseService {
         if (usedForStudent >= maxTotalMarksPerStudent) break;
         if (_courses.isEmpty) continue;
         final g = _gradesMap[cName]?[st.id];
-        if (g == null || g.isAbsent || g.written60 == null || g.hasGraceMarks) {
+        // حظر حالات الغش (م.غ) والغياب والانسحاب وغير المكتمل من دخول محرك الرأفة
+        if (g == null ||
+            g.hasSpecialStatus ||
+            g.written60 == null ||
+            g.hasGraceMarks) {
           continue;
         }
 
@@ -609,7 +1036,6 @@ class DatabaseService {
         final allowedHere = min(maxMarksPerCourse, remainingBudget);
         if (allowedHere <= 0) continue;
 
-        // القاعدة 1: جبر عتبة التحريري (30% = 18/60) لمن مجموعه الكلي >= 60
         if (enableWrittenThresholdRescue &&
             rawTotal >= 60.0 &&
             rawWritten < 18.0) {
@@ -643,7 +1069,6 @@ class DatabaseService {
           }
         }
 
-        // القاعدة 2: إنقاذ المقرر من الرسوب (F -> D)
         if (enableCoursePassRescue &&
             rawTotal < 60.0 &&
             rawWritten >= 18.0) {
@@ -676,7 +1101,6 @@ class DatabaseService {
           }
         }
 
-        // القاعدة 3: الإنقاذ من الإنذار الأكاديمي (رفع CGPA من 1.95..1.99 إلى >= 2.00)
         if (enableCgpaProbationRescue &&
             beforeSummary.totalCumEarned > 0 &&
             beforeSummary.liveCgpa >= 1.95 &&
@@ -742,7 +1166,9 @@ class DatabaseService {
       if (cName == targetCourseName) {
         gpaWeightHours += course.creditHours;
         semQualityPoints += newPoints * course.creditHours;
-      } else if (g != null && (g.written60 != null || g.isAbsent)) {
+      } else if (g != null &&
+          !g.isExemptFromGpa &&
+          (g.written60 != null || g.hasSpecialStatus)) {
         gpaWeightHours += course.creditHours;
         semQualityPoints += g.gradePoints * course.creditHours;
       }
@@ -764,10 +1190,11 @@ class DatabaseService {
       if (!item.isSelected) continue;
       final courseGrades = _gradesMap[item.courseName];
       final g = courseGrades?[item.studentId];
-      if (g != null) {
+      if (g != null && !g.hasSpecialStatus) {
         g.graceMarksAdded = item.requiredGraceMarks.toDouble();
         g.writtenGraceApplied = item.applyToWrittenThreshold;
         g.updatedAtMs = nowMs;
+        invalidateSummaryCache(item.studentId);
         appliedCount++;
 
         logAudit(
@@ -801,6 +1228,7 @@ class DatabaseService {
     });
 
     if (resetCount > 0) {
+      invalidateSummaryCache();
       logAudit(
         action: '↩️ تراجع عن درجات الرأفة',
         details:
@@ -873,6 +1301,7 @@ class DatabaseService {
         entry.written60 = score.clamp(0, 60).toDouble();
         entry.specialStatus = null;
         entry.updatedAtMs = nowMs;
+        invalidateSummaryCache(sid);
         matchedCount++;
       }
     });
@@ -891,9 +1320,8 @@ class DatabaseService {
   // ==================== سجل التدقيق والتشميع الأمني ====================
   static bool _verifySecurityPin(String pin) {
     final clean = pin.trim();
-    if (clean == '2026') return true;
-    if (_activeProfile != null && clean == _activeProfile!.pin.trim()) {
-      return true;
+    if (_activeProfile != null) {
+      return _matchesStoredPin(clean, _activeProfile!.pin);
     }
     return false;
   }
@@ -971,13 +1399,18 @@ class DatabaseService {
   }
 
   // ==================== وحدة التظلمات وإعادة الرصد (Grade Appeals) ====================
-  static GradeAppealEntry submitGradeAppeal({
+  static GradeAppealEntry? submitGradeAppeal({
     required String receiptNumber,
     required StudentRecord student,
     required CourseMetadata course,
     String notes = '',
   }) {
     final g = _gradesMap[course.name]?[student.id] ?? GradeEntry();
+    // حظر التظلم في حالة محضر غش (م.غ)
+    if (g.isCheating) {
+      return null;
+    }
+
     final now = DateTime.now();
     final timeStr =
         '${now.year}/${now.month.toString().padLeft(2, '0')}/${now.day.toString().padLeft(2, '0')} ${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
@@ -1039,6 +1472,7 @@ class DatabaseService {
     if (approveAdjustment) {
       final courseGrades = _gradesMap.putIfAbsent(appeal.courseName, () => {});
       final existing = courseGrades[appeal.studentId] ?? GradeEntry();
+      if (existing.isCheating) return false;
 
       final updatedEntry = GradeEntry(
         secretNumber: existing.secretNumber,
@@ -1051,6 +1485,7 @@ class DatabaseService {
       );
 
       courseGrades[appeal.studentId] = updatedEntry;
+      invalidateSummaryCache(appeal.studentId);
 
       appeal.status = 'APPROVED';
       appeal.newCoursework = updatedEntry.courseworkTotal40;
@@ -1113,7 +1548,10 @@ class DatabaseService {
       for (final cName in st.enrolledCourses) {
         final g = _gradesMap[cName]?[st.id];
         if (g != null &&
-            (g.isAbsent || (g.written60 != null && g.gradePoints == 0))) {
+            !g.isExemptFromGpa &&
+            (g.isAbsent ||
+                g.isCheating ||
+                (g.written60 != null && g.gradePoints == 0))) {
           failedNames.add('$cName (${g.letterGrade})');
         }
       }
@@ -1153,6 +1591,7 @@ class DatabaseService {
     _students.removeWhere((s) => s.id == student.id);
     _students.add(student);
     _students.sort((a, b) => a.id.compareTo(b.id));
+    invalidateSummaryCache(student.id);
     logAudit(
       action: '👤 إضافة طالب',
       details:
@@ -1170,6 +1609,7 @@ class DatabaseService {
       _students.add(student);
     }
     _students.sort((a, b) => a.id.compareTo(b.id));
+    invalidateSummaryCache(student.id);
     logAudit(
       action: '✏️ تعديل سجل طالب',
       details:
@@ -1182,6 +1622,7 @@ class DatabaseService {
     if (_isResultLocked || !_activeRole.canEditStructure) return;
     _students.removeWhere((s) => s.id == studentId);
     _gradesMap.forEach((_, grades) => grades.remove(studentId));
+    invalidateSummaryCache(studentId);
     logAudit(
       action: '🗑️ حذف طالب',
       details: 'تم حذف الطالب رقم الجلوس [$studentId] من قاعدة بيانات الكنترول',
@@ -1206,6 +1647,7 @@ class DatabaseService {
       }
     }
     _students.sort((a, b) => a.id.compareTo(b.id));
+    invalidateSummaryCache();
     logAudit(
       action: '📥 استيراد طلاب (Excel)',
       details:
@@ -1219,6 +1661,7 @@ class DatabaseService {
     if (_isResultLocked || !_activeRole.canEditStructure) return;
     _courses.removeWhere((c) => c.name == course.name);
     _courses.add(course);
+    invalidateSummaryCache();
     logAudit(
       action: '📚 إضافة مقرر',
       details:
@@ -1261,6 +1704,7 @@ class DatabaseService {
     } else {
       _courses.add(course);
     }
+    invalidateSummaryCache();
     logAudit(
       action: '✏️ تعديل مقرر',
       details: 'تم تحديث بيانات مقرر [${course.code} - ${course.name}]',
@@ -1291,6 +1735,7 @@ class DatabaseService {
         );
       }
     }
+    invalidateSummaryCache();
     logAudit(
       action: '🗑️ حذف مقرر',
       details: 'تم حذف مقرر [$courseName] من الكنترول',
@@ -1334,6 +1779,7 @@ class DatabaseService {
     _semesterName = newSemesterName;
     _gradesMap.clear();
     _appeals.clear();
+    invalidateSummaryCache();
 
     logAudit(
       action: '🔄 ترحيل وفتح فصل دراسي جديد',
@@ -1353,6 +1799,7 @@ class DatabaseService {
     grade.updatedAtMs = DateTime.now().millisecondsSinceEpoch;
     final courseGrades = _gradesMap.putIfAbsent(courseName, () => {});
     courseGrades[studentId] = grade;
+    invalidateSummaryCache(studentId);
     _autoSave();
   }
 
@@ -1370,6 +1817,7 @@ class DatabaseService {
         g.secretNumber ??= existing.secretNumber;
       }
       courseGrades[sid] = g;
+      invalidateSummaryCache(sid);
     });
     logAudit(
       action: '📊 استيراد دفعة درجات',
@@ -1377,6 +1825,39 @@ class DatabaseService {
           'تم رصد درجات (${newGrades.length}) طالب آلياً في مقرر [$courseName]',
     );
     _autoSave();
+  }
+
+  static int bulkFillAttendanceForCourse({
+    required String courseName,
+    required double attendanceMark,
+    required List<int> targetStudentIds,
+  }) {
+    if (_isResultLocked || !_activeRole.canEditGrades) return 0;
+    final courseGrades = _gradesMap.putIfAbsent(courseName, () => {});
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final safeMark = attendanceMark.clamp(0.0, 5.0).toDouble();
+    int updatedCount = 0;
+
+    for (final sid in targetStudentIds) {
+      final entry = courseGrades.putIfAbsent(sid, () => GradeEntry());
+      if (!entry.hasSpecialStatus) {
+        entry.attendance5 = safeMark;
+        entry.directCoursework40 = null;
+        entry.updatedAtMs = nowMs;
+        invalidateSummaryCache(sid);
+        updatedCount++;
+      }
+    }
+
+    if (updatedCount > 0) {
+      logAudit(
+        action: '⚡ رصد جماعي سريع للحضور',
+        details:
+            'تم رصد درجة الحضور (${safeMark.toStringAsFixed(1)}/5) لعدد ($updatedCount) طالب حاضر في مقرر [$courseName].',
+      );
+      _autoSave();
+    }
+    return updatedCount;
   }
 
   // ==================== الحفظ المحلي والنسخ الاحتياطي JSON ====================
@@ -1394,6 +1875,7 @@ class DatabaseService {
       'coursesCount': _courses.length,
       'auditLogs': _auditLogs.map((e) => e.toJson()).toList(),
       'appeals': _appeals.map((e) => e.toJson()).toList(),
+      'archives': _archives.map((e) => e.toJson()).toList(),
       'students': _students.map((s) => s.toJson()).toList(),
       'courses': _courses.map((c) => c.toJson()).toList(),
       'grades': _gradesMap.map((cName, sMap) => MapEntry(
