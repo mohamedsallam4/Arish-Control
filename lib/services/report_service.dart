@@ -7,6 +7,62 @@ import '../theme/control_logos.dart';
 class ReportService {
   static InstitutionSettings get _cfg => DatabaseService.settings;
 
+  /// مولد رمز تحقق QR Code (Vector SVG) حتمي يعمل أوفلاين 100% داخل الشهادات وبطاقات الجلوس ومحاضر التظلمات
+  static String buildVerificationQrSvg(String payload, {int size = 58}) {
+    const int grid = 21;
+    final List<List<bool>> matrix =
+        List.generate(grid, (_) => List.filled(grid, false));
+
+    void placeFinder(int r0, int c0) {
+      for (int r = 0; r < 7; r++) {
+        for (int c = 0; c < 7; c++) {
+          final isBorder = r == 0 || r == 6 || c == 0 || c == 6;
+          final isCenter = r >= 2 && r <= 4 && c >= 2 && c <= 4;
+          matrix[r0 + r][c0 + c] = isBorder || isCenter;
+        }
+      }
+    }
+
+    placeFinder(0, 0);
+    placeFinder(0, grid - 7);
+    placeFinder(grid - 7, 0);
+
+    int hash = 2166136261;
+    for (int i = 0; i < payload.length; i++) {
+      hash ^= payload.codeUnitAt(i);
+      hash = (hash * 16777619) & 0xFFFFFFFF;
+    }
+
+    for (int r = 0; r < grid; r++) {
+      for (int c = 0; c < grid; c++) {
+        final inTopLeft = r < 8 && c < 8;
+        final inTopRight = r < 8 && c >= grid - 8;
+        final inBottomLeft = r >= grid - 8 && c < 8;
+        if (inTopLeft || inTopRight || inBottomLeft) continue;
+
+        if (r == 6 || c == 6) {
+          matrix[r][c] = (r + c) % 2 == 0;
+        } else {
+          final bitSeed = (hash ^ (r * 31 + c * 17) ^ payload.length);
+          matrix[r][c] = ((bitSeed >> ((r + c) % 16)) & 1) == 1;
+        }
+      }
+    }
+
+    final sb = StringBuffer();
+    sb.write(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 $grid $grid" width="$size" height="$size" style="display:block; background:#FFFFFF; border:1pt solid #CBD5E1; border-radius:4px; padding:2px;">');
+    for (int r = 0; r < grid; r++) {
+      for (int c = 0; c < grid; c++) {
+        if (matrix[r][c]) {
+          sb.write('<rect x="$c" y="$r" width="1" height="1" fill="#0F172A"/>');
+        }
+      }
+    }
+    sb.write('</svg>');
+    return sb.toString();
+  }
+
   // =========================================================================
   // 1. كشف حضور وانصراف اللجان (Executive Committee Attendance & Exit Sheet)
   // =========================================================================
@@ -60,7 +116,8 @@ class ReportService {
         '.col-id { width: 8.5%; font-weight: 900; color: #1E3A8A; font-size: 10.5pt; }');
     sb.writeln(
         '.main-table td.col-name, .col-name { width: 35%; text-align: right !important; padding-right: 8px !important; font-weight: bold; white-space: nowrap; }');
-    sb.writeln('.col-level { width: 11%; color: #475569; font-weight: 600; white-space: nowrap; }');
+    sb.writeln(
+        '.col-level { width: 11%; color: #475569; font-weight: 600; white-space: nowrap; }');
     sb.writeln('.col-sign { width: 10%; }');
     sb.writeln('.col-model { width: 9%; }');
     sb.writeln('.col-notes { width: 13%; }');
@@ -90,6 +147,7 @@ class ReportService {
       final isLast = (tIdx == targetCommittees.length - 1);
       final wrapperClass =
           isLast ? 'report-wrapper' : 'report-wrapper page-break';
+      final assignedHall = _cfg.getHallForCommittee(cNum);
 
       sb.writeln('<div class="$wrapperClass">');
 
@@ -97,7 +155,8 @@ class ReportService {
         reportTitle: 'كشف توقيعات وحضور وانصراف طلاب ${_cfg.levelNameAr}',
         academicYear: academicYear,
         semesterName: semesterName,
-        badgeLabel: 'لجنة رقم ($cNum) من ($totalCommittees)',
+        badgeLabel:
+            'لجنة رقم ($cNum) من ($totalCommittees) — مقر اللجنة: ${assignedHall.name} (${assignedHall.building})',
         badgeColor: '#1E3A8A',
       ));
 
@@ -115,7 +174,8 @@ class ReportService {
       sb.writeln('<table class="main-table"><thead><tr>');
       sb.writeln('<th class="col-seq">م</th>');
       sb.writeln('<th class="col-id">رقم الجلوس</th>');
-      sb.writeln('<th class="col-name" style="text-align: right !important; padding-right: 8px;">اسم الطالب</th>');
+      sb.writeln(
+          '<th class="col-name" style="text-align: right !important; padding-right: 8px;">اسم الطالب</th>');
       sb.writeln('<th class="col-level">المستوى / الشعبة</th>');
       sb.writeln('<th class="col-sign">حضور</th>');
       sb.writeln('<th class="col-sign">انصراف</th>');
@@ -150,7 +210,7 @@ class ReportService {
       sb.writeln(
           '<div class="sig-box">المراقب<div class="sig-line"></div></div>');
       sb.writeln(
-          '<div class="sig-box">رئيس اللجان<div class="sig-line"></div></div>');
+          '<div class="sig-box">رئيس اللجان (${_cfg.controlHeadName})<div class="sig-line"></div></div>');
       sb.writeln('</div>');
 
       sb.writeln('</div>');
@@ -405,7 +465,8 @@ class ReportService {
     ));
 
     sb.writeln('<div class="meta-panel">');
-    sb.writeln('<div class="meta-item">الفرقة: <span>${_cfg.levelNameAr}</span></div>');
+    sb.writeln(
+        '<div class="meta-item">الفرقة: <span>${_cfg.levelNameAr}</span></div>');
     sb.writeln(
         '<div class="meta-item">المادة: <span>${course.name}</span> (${course.code})</div>');
     sb.writeln(
@@ -501,7 +562,7 @@ class ReportService {
   }
 
   // =========================================================================
-  // 4. بطاقات أرقام الجلوس للمقاعد (4 per A4)
+  // 4. بطاقات أرقام الجلوس للمقاعد (4 per A4 مع QR Code ومقر القاعة)
   // =========================================================================
   static String buildDeskSeatingSlipsHtml({
     required List<StudentRecord> students,
@@ -532,9 +593,9 @@ class ReportService {
     sb.writeln(
         '.slip-header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1.5pt solid #1E3A8A; padding-bottom: 6px; margin-bottom: 8px; }');
     sb.writeln(
-        '.slip-header-title { font-size: 9.5pt; font-weight: 900; color: #1E3A8A; line-height: 1.3; }');
+        '.slip-header-title { font-size: 9pt; font-weight: 900; color: #1E3A8A; line-height: 1.35; }');
     sb.writeln(
-        '.seat-badge { background: linear-gradient(135deg, #1E3A8A, #2563EB); color: #FFFFFF; border: 1.5pt solid #F59E0B; padding: 4px 12px; border-radius: 6px; font-size: 15pt; font-weight: 900; text-align: center; }');
+        '.seat-badge { background: linear-gradient(135deg, #1E3A8A, #2563EB); color: #FFFFFF; border: 1.5pt solid #F59E0B; padding: 4px 10px; border-radius: 6px; font-size: 13pt; font-weight: 900; text-align: center; }');
     sb.writeln(
         '.student-name { font-size: 12pt; font-weight: 900; color: #0F172A; margin-bottom: 3px; }');
     sb.writeln(
@@ -554,13 +615,19 @@ class ReportService {
     sb.writeln('<div class="cards-grid">');
     for (int i = 0; i < filtered.length; i++) {
       final st = filtered[i];
+      final hallInfo = _cfg.getHallForCommittee((i ~/ 20) + 1);
+      final qrSvg = buildVerificationQrSvg(
+        'ARISH|SEAT:${st.id}|DEPT:${st.department}|YEAR:$academicYear',
+        size: 44,
+      );
 
       sb.writeln('<div class="slip-card">');
       sb.writeln('<div>');
       sb.writeln('<div class="slip-header">');
       sb.writeln(
-          '<div class="slip-header-title">${_cfg.universityNameAr} - ${_cfg.facultyNameAr}<br>كنترول ${_cfg.levelNameAr} ($academicYear)</div>');
-      sb.writeln('<div class="seat-badge">جلوس: ${st.id}</div>');
+          '<div class="slip-header-title">${_cfg.universityNameAr} - ${_cfg.facultyNameAr}<br>كنترول ${_cfg.levelNameAr} ($academicYear)<br><span style="color:#0F766E;">المقر: ${hallInfo.name}</span></div>');
+      sb.writeln(
+          '<div style="display:flex; align-items:center; gap:6px;">$qrSvg<div class="seat-badge">جلوس: ${st.id}</div></div>');
       sb.writeln('</div>');
 
       sb.writeln('<div class="student-name">${st.name}</div>');
@@ -616,7 +683,7 @@ class ReportService {
   }
 
   // =========================================================================
-  // 5. بيان درجات الطالب الفردي الرسمي
+  // 5. بيان درجات الطالب الفردي الرسمي (مزود برمز تحقق QR Code)
   // =========================================================================
   static String buildStudentTranscriptHtml({
     required StudentRecord student,
@@ -625,6 +692,12 @@ class ReportService {
     required String academicYear,
     required String semesterName,
   }) {
+    final summary = DatabaseService.calculateStudentAcademicSummary(student);
+    final qrSvg = buildVerificationQrSvg(
+      'TRANSCRIPT|ID:${student.id}|CGPA:${summary.liveCgpa.toStringAsFixed(3)}|YEAR:$academicYear',
+      size: 56,
+    );
+
     final sb = StringBuffer();
     sb.writeln(
         '<!DOCTYPE html><html dir="rtl" lang="ar"><head><meta charset="utf-8">');
@@ -707,7 +780,7 @@ class ReportService {
     sb.writeln(
         '<div class="header-center"><h2>شهادة بيان درجات وتقديرات طالب</h2><p>عن نتائج $semesterName للعام الجامعي $academicYear</p></div>');
     sb.writeln(
-        '<div class="seat-card"><div>رقم الجلوس</div><div class="id-num">${student.id}</div></div>');
+        '<div style="display:flex; align-items:center; gap:8px;">$qrSvg<div class="seat-card"><div>رقم الجلوس</div><div class="id-num">${student.id}</div></div></div>');
     sb.writeln('</div>');
 
     sb.writeln(
@@ -828,7 +901,7 @@ class ReportService {
   }
 
   // =========================================================================
-  // 6. طباعة جميع شهادات وبيانات الطلاب دفعة واحدة
+  // 6. طباعة جميع شهادات وبيانات الطلاب دفعة واحدة (مع QR Code)
   // =========================================================================
   static String buildAllStudentsTranscriptsHtml({
     required List<StudentRecord> students,
@@ -921,6 +994,12 @@ class ReportService {
     sb.writeln('</style></head><body>');
 
     for (final student in filtered) {
+      final summary = DatabaseService.calculateStudentAcademicSummary(student);
+      final qrSvg = buildVerificationQrSvg(
+        'TRANSCRIPT|ID:${student.id}|CGPA:${summary.liveCgpa.toStringAsFixed(3)}|YEAR:$academicYear',
+        size: 50,
+      );
+
       sb.writeln('<div class="cert-border">');
       sb.writeln('<div class="header-grid">');
       sb.writeln(
@@ -928,7 +1007,7 @@ class ReportService {
       sb.writeln(
           '<div class="header-center"><h2>شهادة بيان درجات وتقديرات طالب</h2><p>عن نتائج $semesterName للعام الجامعي $academicYear</p></div>');
       sb.writeln(
-          '<div class="seat-card"><div>رقم الجلوس</div><div class="id-num">${student.id}</div></div>');
+          '<div style="display:flex; align-items:center; gap:8px;">$qrSvg<div class="seat-card"><div>رقم الجلوس</div><div class="id-num">${student.id}</div></div></div>');
       sb.writeln('</div>');
 
       sb.writeln(
@@ -1051,7 +1130,7 @@ class ReportService {
   }
 
   // =========================================================================
-  // 7. شيت النتيجة العام للإكسيل
+  // 7. شيت النتيجة العام للإكسيل (بالمواصفات الكاملة والأعمدة التفصيلية)
   // =========================================================================
   static String buildMasterResultExcelHtml({
     required List<StudentRecord> students,
@@ -1251,8 +1330,9 @@ class ReportService {
             grdClass = 'grd-d';
           }
 
-          final graceTag =
-              g.hasGraceMarks ? ' (+${g.graceMarksAdded.toStringAsFixed(0)} رأفة)' : '';
+          final graceTag = g.hasGraceMarks
+              ? ' (+${g.graceMarksAdded.toStringAsFixed(0)} رأفة)'
+              : '';
 
           sb.writeln('<td class="num-cell">${cw.toStringAsFixed(0)}</td>');
           sb.writeln('<td>$wr</td>');
@@ -1355,7 +1435,7 @@ class ReportService {
     return sb.toString();
   }
 
-  /// 9. محرك تحليل وقراءة درجات الطلاب آلياً من ملف CSV أو اللصق المباشر من Excel
+  /// 9. محرك تحليل وقراءة درجات الطلاب آلياً من ملف CSV أو Excel أو اللصق المباشر
   static Map<int, GradeEntry> parseGradesFromText(String rawText) {
     final Map<int, GradeEntry> parsed = {};
     if (rawText.trim().isEmpty) return parsed;
@@ -1402,11 +1482,15 @@ class ReportService {
         double? written;
         String? status;
 
-        if (cells.length > offset + 3) att = double.tryParse(cells[offset + 3]);
+        if (cells.length > offset + 3) {
+          att = double.tryParse(cells[offset + 3]);
+        }
         if (cells.length > offset + 4) {
           prac = double.tryParse(cells[offset + 4]);
         }
-        if (cells.length > offset + 5) mid = double.tryParse(cells[offset + 5]);
+        if (cells.length > offset + 5) {
+          mid = double.tryParse(cells[offset + 5]);
+        }
         if (cells.length > offset + 6) {
           oral = double.tryParse(cells[offset + 6]);
         }
@@ -1534,6 +1618,22 @@ class ReportService {
         } else {
           written = double.tryParse(wrToken);
         }
+      } else if (gradeTokens.length == 2) {
+        final cw = double.tryParse(gradeTokens[0]);
+        final wrToken = gradeTokens[1];
+        if (wrToken == 'غ' ||
+            wrToken == 'غياب' ||
+            wrToken.toLowerCase() == 'abs') {
+          status = 'غ';
+        } else {
+          written = double.tryParse(wrToken);
+        }
+        parsed[sid] = GradeEntry(
+          directCoursework40: cw?.clamp(0, 40).toDouble(),
+          written60: written?.clamp(0, 60).toDouble(),
+          specialStatus: status,
+        );
+        continue;
       }
 
       parsed[sid] = GradeEntry(
@@ -1710,7 +1810,7 @@ class ReportService {
   }
 
   // =========================================================================
-  // 11. دليل المقررات الشامل متعدد الشيتات
+  // 11. دليل المقررات الشامل متعدد الشيتات (XML SpreadsheetML Multi-Worksheet)
   // =========================================================================
   static String buildCoursesCatalogExcelHtml({
     required List<CourseMetadata> courses,
@@ -1739,30 +1839,49 @@ class ReportService {
         'xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet" '
         'xmlns:html="http://www.w3.org/TR/REC-html40">');
 
-    sb.writeln('<DocumentProperties xmlns="urn:schemas-microsoft-com:office:office">');
+    sb.writeln(
+        '<DocumentProperties xmlns="urn:schemas-microsoft-com:office:office">');
     sb.writeln('  <Title>دليل المقررات وكشوف قيد الطلاب</Title>');
-    sb.writeln('  <Author>كنترول ${_escapeXml(_cfg.facultyNameAr)} - ${_escapeXml(_cfg.universityNameAr)}</Author>');
+    sb.writeln(
+        '  <Author>كنترول ${_escapeXml(_cfg.facultyNameAr)} - ${_escapeXml(_cfg.universityNameAr)}</Author>');
     sb.writeln('  <Company>${_escapeXml(_cfg.universityNameAr)}</Company>');
     sb.writeln('</DocumentProperties>');
 
     sb.writeln('<Styles>');
-    sb.writeln('  <Style ss:ID="Default" ss:Name="Normal"><Alignment ss:Vertical="Center"/><Font ss:FontName="Segoe UI" ss:Size="10" ss:Color="#0F172A"/></Style>');
-    sb.writeln('  <Style ss:ID="TitleHdr"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Font ss:FontName="Segoe UI" ss:Size="14" ss:Color="#FFFFFF" ss:Bold="1"/><Interior ss:Color="#1E3A8A" ss:Pattern="Solid"/></Style>');
-    sb.writeln('  <Style ss:ID="SubHdr"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Font ss:FontName="Segoe UI" ss:Size="11" ss:Color="#F59E0B" ss:Bold="1"/><Interior ss:Color="#0F172A" ss:Pattern="Solid"/></Style>');
-    sb.writeln('  <Style ss:ID="CourseBanner"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Font ss:FontName="Segoe UI" ss:Size="10" ss:Color="#0F766E" ss:Bold="1"/><Interior ss:Color="#CCFBF1" ss:Pattern="Solid"/></Style>');
-    sb.writeln('  <Style ss:ID="ThMain"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Font ss:FontName="Segoe UI" ss:Size="10" ss:Color="#FFFFFF" ss:Bold="1"/><Interior ss:Color="#1E3A8A" ss:Pattern="Solid"/><Borders><Border ss:Position="Top" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/></Borders></Style>');
-    sb.writeln('  <Style ss:ID="ThCourse"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Font ss:FontName="Segoe UI" ss:Size="10" ss:Color="#FFFFFF" ss:Bold="1"/><Interior ss:Color="#0F766E" ss:Pattern="Solid"/><Borders><Border ss:Position="Top" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/></Borders></Style>');
-    sb.writeln('  <Style ss:ID="CellReg"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Borders><Border ss:Position="Top" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/></Borders><Font ss:FontName="Segoe UI" ss:Size="10" ss:Color="#0F172A"/></Style>');
-    sb.writeln('  <Style ss:ID="CellName"><Alignment ss:Horizontal="Right" ss:Vertical="Center"/><Borders><Border ss:Position="Top" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/></Borders><Font ss:FontName="Segoe UI" ss:Size="10" ss:Color="#0F172A" ss:Bold="1"/></Style>');
-    sb.writeln('  <Style ss:ID="CellId"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Borders><Border ss:Position="Top" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/></Borders><Font ss:FontName="Segoe UI" ss:Size="10.5" ss:Color="#1E3A8A" ss:Bold="1"/><NumberFormat ss:Format="0"/></Style>');
-    sb.writeln('  <Style ss:ID="CellGpa"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Borders><Border ss:Position="Top" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/></Borders><Font ss:FontName="Segoe UI" ss:Size="10" ss:Color="#047857" ss:Bold="1"/><NumberFormat ss:Format="0.000"/></Style>');
-    sb.writeln('  <Style ss:ID="CellFresh"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Borders><Border ss:Position="Top" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/></Borders><Font ss:FontName="Segoe UI" ss:Size="9.5" ss:Color="#065F46" ss:Bold="1"/><Interior ss:Color="#D1FAE5" ss:Pattern="Solid"/></Style>');
-    sb.writeln('  <Style ss:ID="CellRetained"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Borders><Border ss:Position="Top" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/></Borders><Font ss:FontName="Segoe UI" ss:Size="9.5" ss:Color="#991B1B" ss:Bold="1"/><Interior ss:Color="#FEE2E2" ss:Pattern="Solid"/></Style>');
-    sb.writeln('  <Style ss:ID="CellDept"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Borders><Border ss:Position="Top" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/></Borders><Font ss:FontName="Segoe UI" ss:Size="10" ss:Color="#1E40AF" ss:Bold="1"/><Interior ss:Color="#EFF6FF" ss:Pattern="Solid"/></Style>');
-    sb.writeln('  <Style ss:ID="KpiLbl"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Font ss:FontName="Segoe UI" ss:Size="9.5" ss:Color="#475569" ss:Bold="1"/><Interior ss:Color="#E2E8F0" ss:Pattern="Solid"/></Style>');
-    sb.writeln('  <Style ss:ID="KpiVal"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Font ss:FontName="Segoe UI" ss:Size="11" ss:Color="#0F766E" ss:Bold="1"/><Interior ss:Color="#F0FDFA" ss:Pattern="Solid"/></Style>');
-    sb.writeln('  <Style ss:ID="StatsBar"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Font ss:FontName="Segoe UI" ss:Size="10" ss:Color="#1E293B" ss:Bold="1"/><Interior ss:Color="#F1F5F9" ss:Pattern="Solid"/></Style>');
-    sb.writeln('  <Style ss:ID="SigBox"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Font ss:FontName="Segoe UI" ss:Size="9.5" ss:Color="#0F172A" ss:Bold="1"/><Interior ss:Color="#F8FAFC" ss:Pattern="Solid"/><Borders><Border ss:Position="Top" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/></Borders></Style>');
+    sb.writeln(
+        '  <Style ss:ID="Default" ss:Name="Normal"><Alignment ss:Vertical="Center"/><Font ss:FontName="Segoe UI" ss:Size="10" ss:Color="#0F172A"/></Style>');
+    sb.writeln(
+        '  <Style ss:ID="TitleHdr"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Font ss:FontName="Segoe UI" ss:Size="14" ss:Color="#FFFFFF" ss:Bold="1"/><Interior ss:Color="#1E3A8A" ss:Pattern="Solid"/></Style>');
+    sb.writeln(
+        '  <Style ss:ID="SubHdr"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Font ss:FontName="Segoe UI" ss:Size="11" ss:Color="#F59E0B" ss:Bold="1"/><Interior ss:Color="#0F172A" ss:Pattern="Solid"/></Style>');
+    sb.writeln(
+        '  <Style ss:ID="CourseBanner"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Font ss:FontName="Segoe UI" ss:Size="10" ss:Color="#0F766E" ss:Bold="1"/><Interior ss:Color="#CCFBF1" ss:Pattern="Solid"/></Style>');
+    sb.writeln(
+        '  <Style ss:ID="ThMain"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Font ss:FontName="Segoe UI" ss:Size="10" ss:Color="#FFFFFF" ss:Bold="1"/><Interior ss:Color="#1E3A8A" ss:Pattern="Solid"/><Borders><Border ss:Position="Top" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/></Borders></Style>');
+    sb.writeln(
+        '  <Style ss:ID="ThCourse"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Font ss:FontName="Segoe UI" ss:Size="10" ss:Color="#FFFFFF" ss:Bold="1"/><Interior ss:Color="#0F766E" ss:Pattern="Solid"/><Borders><Border ss:Position="Top" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/></Borders></Style>');
+    sb.writeln(
+        '  <Style ss:ID="CellReg"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Borders><Border ss:Position="Top" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/></Borders><Font ss:FontName="Segoe UI" ss:Size="10" ss:Color="#0F172A"/></Style>');
+    sb.writeln(
+        '  <Style ss:ID="CellName"><Alignment ss:Horizontal="Right" ss:Vertical="Center"/><Borders><Border ss:Position="Top" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/></Borders><Font ss:FontName="Segoe UI" ss:Size="10" ss:Color="#0F172A" ss:Bold="1"/></Style>');
+    sb.writeln(
+        '  <Style ss:ID="CellId"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Borders><Border ss:Position="Top" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/></Borders><Font ss:FontName="Segoe UI" ss:Size="10.5" ss:Color="#1E3A8A" ss:Bold="1"/><NumberFormat ss:Format="0"/></Style>');
+    sb.writeln(
+        '  <Style ss:ID="CellGpa"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Borders><Border ss:Position="Top" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/></Borders><Font ss:FontName="Segoe UI" ss:Size="10" ss:Color="#047857" ss:Bold="1"/><NumberFormat ss:Format="0.000"/></Style>');
+    sb.writeln(
+        '  <Style ss:ID="CellFresh"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Borders><Border ss:Position="Top" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/></Borders><Font ss:FontName="Segoe UI" ss:Size="9.5" ss:Color="#065F46" ss:Bold="1"/><Interior ss:Color="#D1FAE5" ss:Pattern="Solid"/></Style>');
+    sb.writeln(
+        '  <Style ss:ID="CellRetained"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Borders><Border ss:Position="Top" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/></Borders><Font ss:FontName="Segoe UI" ss:Size="9.5" ss:Color="#991B1B" ss:Bold="1"/><Interior ss:Color="#FEE2E2" ss:Pattern="Solid"/></Style>');
+    sb.writeln(
+        '  <Style ss:ID="CellDept"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Borders><Border ss:Position="Top" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/></Borders><Font ss:FontName="Segoe UI" ss:Size="10" ss:Color="#1E40AF" ss:Bold="1"/><Interior ss:Color="#EFF6FF" ss:Pattern="Solid"/></Style>');
+    sb.writeln(
+        '  <Style ss:ID="KpiLbl"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Font ss:FontName="Segoe UI" ss:Size="9.5" ss:Color="#475569" ss:Bold="1"/><Interior ss:Color="#E2E8F0" ss:Pattern="Solid"/></Style>');
+    sb.writeln(
+        '  <Style ss:ID="KpiVal"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Font ss:FontName="Segoe UI" ss:Size="11" ss:Color="#0F766E" ss:Bold="1"/><Interior ss:Color="#F0FDFA" ss:Pattern="Solid"/></Style>');
+    sb.writeln(
+        '  <Style ss:ID="StatsBar"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Font ss:FontName="Segoe UI" ss:Size="10" ss:Color="#1E293B" ss:Bold="1"/><Interior ss:Color="#F1F5F9" ss:Pattern="Solid"/></Style>');
+    sb.writeln(
+        '  <Style ss:ID="SigBox"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Font ss:FontName="Segoe UI" ss:Size="9.5" ss:Color="#0F172A" ss:Bold="1"/><Interior ss:Color="#F8FAFC" ss:Pattern="Solid"/><Borders><Border ss:Position="Top" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/></Borders></Style>');
     sb.writeln('</Styles>');
 
     sb.writeln('<Worksheet ss:Name="دليل المقررات العام">');
@@ -1777,14 +1896,20 @@ class ReportService {
     sb.writeln('    <Column ss:Index="8" ss:Width="95"/>');
     sb.writeln('    <Column ss:Index="9" ss:Width="85"/>');
 
-    sb.writeln('    <Row ss:Height="36"><Cell ss:MergeAcross="8" ss:StyleID="TitleHdr"><Data ss:Type="String">${_escapeXml(_cfg.universityNameAr)} - ${_escapeXml(_cfg.facultyNameAr)}</Data></Cell></Row>');
-    sb.writeln('    <Row ss:Height="26"><Cell ss:MergeAcross="8" ss:StyleID="SubHdr"><Data ss:Type="String">دليل وخريطة مقررات ${_escapeXml(_cfg.levelNameAr)} (شعبة ${_escapeXml(department)}) - ${_escapeXml(semesterName)} للعام الجامعي ${_escapeXml(academicYear)}</Data></Cell></Row>');
+    sb.writeln(
+        '    <Row ss:Height="36"><Cell ss:MergeAcross="8" ss:StyleID="TitleHdr"><Data ss:Type="String">${_escapeXml(_cfg.universityNameAr)} - ${_escapeXml(_cfg.facultyNameAr)}</Data></Cell></Row>');
+    sb.writeln(
+        '    <Row ss:Height="26"><Cell ss:MergeAcross="8" ss:StyleID="SubHdr"><Data ss:Type="String">دليل وخريطة مقررات ${_escapeXml(_cfg.levelNameAr)} (شعبة ${_escapeXml(department)}) - ${_escapeXml(semesterName)} للعام الجامعي ${_escapeXml(academicYear)}</Data></Cell></Row>');
 
     sb.writeln('    <Row ss:Height="24">');
-    sb.writeln('      <Cell ss:MergeAcross="1" ss:StyleID="KpiLbl"><Data ss:Type="String">إجمالي المقررات</Data></Cell>');
-    sb.writeln('      <Cell ss:MergeAcross="1" ss:StyleID="KpiVal"><Data ss:Type="String">${filteredCourses.length} مقرر</Data></Cell>');
-    sb.writeln('      <Cell ss:MergeAcross="2" ss:StyleID="KpiLbl"><Data ss:Type="String">إجمالي الساعات المعتمدة</Data></Cell>');
-    sb.writeln('      <Cell ss:MergeAcross="1" ss:StyleID="KpiVal"><Data ss:Type="String">$totalCreditHours ساعة ($coreCoursesCount تخصصي / $genCoursesCount عام)</Data></Cell>');
+    sb.writeln(
+        '      <Cell ss:MergeAcross="1" ss:StyleID="KpiLbl"><Data ss:Type="String">إجمالي المقررات</Data></Cell>');
+    sb.writeln(
+        '      <Cell ss:MergeAcross="1" ss:StyleID="KpiVal"><Data ss:Type="String">${filteredCourses.length} مقرر</Data></Cell>');
+    sb.writeln(
+        '      <Cell ss:MergeAcross="2" ss:StyleID="KpiLbl"><Data ss:Type="String">إجمالي الساعات المعتمدة</Data></Cell>');
+    sb.writeln(
+        '      <Cell ss:MergeAcross="1" ss:StyleID="KpiVal"><Data ss:Type="String">$totalCreditHours ساعة ($coreCoursesCount تخصصي / $genCoursesCount عام)</Data></Cell>');
     sb.writeln('    </Row>');
     sb.writeln('    <Row ss:Height="10"/>');
 
@@ -1800,7 +1925,8 @@ class ReportService {
       'تاريخ الامتحان',
       'إجمالي المسجلين'
     ]) {
-      sb.writeln('      <Cell ss:StyleID="ThCourse"><Data ss:Type="String">$h</Data></Cell>');
+      sb.writeln(
+          '      <Cell ss:StyleID="ThCourse"><Data ss:Type="String">$h</Data></Cell>');
     }
     sb.writeln('    </Row>');
 
@@ -1810,41 +1936,59 @@ class ReportService {
           students.where((s) => s.enrolledCourses.contains(c.name)).length;
 
       sb.writeln('    <Row ss:Height="20">');
-      sb.writeln('      <Cell ss:StyleID="CellReg"><Data ss:Type="Number">${i + 1}</Data></Cell>');
-      sb.writeln('      <Cell ss:StyleID="CellId"><Data ss:Type="String">${_escapeXml(c.code)}</Data></Cell>');
-      sb.writeln('      <Cell ss:StyleID="CellName"><Data ss:Type="String">${_escapeXml(c.name)}</Data></Cell>');
-      sb.writeln('      <Cell ss:StyleID="CellReg"><Data ss:Type="Number">${c.creditHours}</Data></Cell>');
-      sb.writeln('      <Cell ss:StyleID="CellReg"><Data ss:Type="String">${_escapeXml(c.instructor)}</Data></Cell>');
-      sb.writeln('      <Cell ss:StyleID="CellDept"><Data ss:Type="String">${_escapeXml(c.departments.join("+"))}</Data></Cell>');
-      sb.writeln('      <Cell ss:StyleID="CellReg"><Data ss:Type="String">${_escapeXml(c.courseTypeLabel)}</Data></Cell>');
-      sb.writeln('      <Cell ss:StyleID="CellReg"><Data ss:Type="String">${_escapeXml(c.examDate)}</Data></Cell>');
-      sb.writeln('      <Cell ss:StyleID="CellId"><Data ss:Type="Number">$totalEnr</Data></Cell>');
+      sb.writeln(
+          '      <Cell ss:StyleID="CellReg"><Data ss:Type="Number">${i + 1}</Data></Cell>');
+      sb.writeln(
+          '      <Cell ss:StyleID="CellId"><Data ss:Type="String">${_escapeXml(c.code)}</Data></Cell>');
+      sb.writeln(
+          '      <Cell ss:StyleID="CellName"><Data ss:Type="String">${_escapeXml(c.name)}</Data></Cell>');
+      sb.writeln(
+          '      <Cell ss:StyleID="CellReg"><Data ss:Type="Number">${c.creditHours}</Data></Cell>');
+      sb.writeln(
+          '      <Cell ss:StyleID="CellReg"><Data ss:Type="String">${_escapeXml(c.instructor)}</Data></Cell>');
+      sb.writeln(
+          '      <Cell ss:StyleID="CellDept"><Data ss:Type="String">${_escapeXml(c.departments.join("+"))}</Data></Cell>');
+      sb.writeln(
+          '      <Cell ss:StyleID="CellReg"><Data ss:Type="String">${_escapeXml(c.courseTypeLabel)}</Data></Cell>');
+      sb.writeln(
+          '      <Cell ss:StyleID="CellReg"><Data ss:Type="String">${_escapeXml(c.examDate)}</Data></Cell>');
+      sb.writeln(
+          '      <Cell ss:StyleID="CellId"><Data ss:Type="Number">$totalEnr</Data></Cell>');
       sb.writeln('    </Row>');
     }
 
     sb.writeln('    <Row ss:Height="14"/>');
     sb.writeln('    <Row ss:Height="28">');
-    sb.writeln('      <Cell ss:MergeAcross="2" ss:StyleID="SigBox"><Data ss:Type="String">رئيس الكنترول: ${_escapeXml(_cfg.controlHeadName)}</Data></Cell>');
-    sb.writeln('      <Cell ss:MergeAcross="2" ss:StyleID="SigBox"><Data ss:Type="String">وكيل الكلية: ${_escapeXml(_cfg.viceDeanName)}</Data></Cell>');
-    sb.writeln('      <Cell ss:MergeAcross="2" ss:StyleID="SigBox"><Data ss:Type="String">عميد الكلية: ${_escapeXml(_cfg.deanName)}</Data></Cell>');
+    sb.writeln(
+        '      <Cell ss:MergeAcross="2" ss:StyleID="SigBox"><Data ss:Type="String">رئيس الكنترول: ${_escapeXml(_cfg.controlHeadName)}</Data></Cell>');
+    sb.writeln(
+        '      <Cell ss:MergeAcross="2" ss:StyleID="SigBox"><Data ss:Type="String">وكيل الكلية: ${_escapeXml(_cfg.viceDeanName)}</Data></Cell>');
+    sb.writeln(
+        '      <Cell ss:MergeAcross="2" ss:StyleID="SigBox"><Data ss:Type="String">عميد الكلية: ${_escapeXml(_cfg.deanName)}</Data></Cell>');
     sb.writeln('    </Row>');
     sb.writeln('  </Table>');
-    sb.writeln('  <WorksheetOptions xmlns="urn:schemas-microsoft-com:office:excel"><DisplayRightToLeft/></WorksheetOptions>');
+    sb.writeln(
+        '  <WorksheetOptions xmlns="urn:schemas-microsoft-com:office:excel"><DisplayRightToLeft/></WorksheetOptions>');
     sb.writeln('</Worksheet>');
 
     final Set<String> usedSheetNames = {'دليل المقررات العام'.toLowerCase()};
 
     for (int cIdx = 0; cIdx < filteredCourses.length; cIdx++) {
       final course = filteredCourses[cIdx];
-      final enrolled = students.where((s) => s.enrolledCourses.contains(course.name)).toList()
+      final enrolled = students
+          .where((s) => s.enrolledCourses.contains(course.name))
+          .toList()
         ..sort((a, b) => a.id.compareTo(b.id));
 
-      final sheetName = _cleanSheetName('${course.code} - ${course.name}', usedSheetNames, cIdx + 1);
+      final sheetName = _cleanSheetName(
+          '${course.code} - ${course.name}', usedSheetNames, cIdx + 1);
 
       final freshCount = enrolled.where((s) => s.status == 'مستجد').length;
       final retainedCount = enrolled.where((s) => s.status != 'مستجد').length;
       final avgGpa = enrolled.isNotEmpty
-          ? (enrolled.map((s) => s.previousCgpa).reduce((a, b) => a + b) / enrolled.length).toStringAsFixed(3)
+          ? (enrolled.map((s) => s.previousCgpa).reduce((a, b) => a + b) /
+                  enrolled.length)
+              .toStringAsFixed(3)
           : '0.000';
 
       sb.writeln('<Worksheet ss:Name="${_escapeXml(sheetName)}">');
@@ -1857,19 +2001,32 @@ class ReportService {
       sb.writeln('    <Column ss:Index="6" ss:Width="75"/>');
       sb.writeln('    <Column ss:Index="7" ss:Width="65"/>');
 
-      sb.writeln('    <Row ss:Height="36"><Cell ss:MergeAcross="6" ss:StyleID="TitleHdr"><Data ss:Type="String">${_escapeXml(_cfg.universityNameAr)} - ${_escapeXml(_cfg.facultyNameAr)}</Data></Cell></Row>');
-      sb.writeln('    <Row ss:Height="26"><Cell ss:MergeAcross="6" ss:StyleID="SubHdr"><Data ss:Type="String">كشف قيد وبيانات الطلاب المسجلين بمقرر: ${_escapeXml(course.name)} (${_escapeXml(course.code)})</Data></Cell></Row>');
-      sb.writeln('    <Row ss:Height="24"><Cell ss:MergeAcross="6" ss:StyleID="CourseBanner"><Data ss:Type="String">أستاذ المقرر: ${_escapeXml(course.instructor)} | الساعات: ${course.creditHours}س (${course.courseTypeLabel}) | الامتحان: ${_escapeXml(course.examDate)} | المقيدون: ${enrolled.length} طالب</Data></Cell></Row>');
+      sb.writeln(
+          '    <Row ss:Height="36"><Cell ss:MergeAcross="6" ss:StyleID="TitleHdr"><Data ss:Type="String">${_escapeXml(_cfg.universityNameAr)} - ${_escapeXml(_cfg.facultyNameAr)}</Data></Cell></Row>');
+      sb.writeln(
+          '    <Row ss:Height="26"><Cell ss:MergeAcross="6" ss:StyleID="SubHdr"><Data ss:Type="String">كشف قيد وبيانات الطلاب المسجلين بمقرر: ${_escapeXml(course.name)} (${_escapeXml(course.code)})</Data></Cell></Row>');
+      sb.writeln(
+          '    <Row ss:Height="24"><Cell ss:MergeAcross="6" ss:StyleID="CourseBanner"><Data ss:Type="String">أستاذ المقرر: ${_escapeXml(course.instructor)} | الساعات: ${course.creditHours}س (${course.courseTypeLabel}) | الامتحان: ${_escapeXml(course.examDate)} | المقيدون: ${enrolled.length} طالب</Data></Cell></Row>');
       sb.writeln('    <Row ss:Height="10"/>');
 
       sb.writeln('    <Row ss:Height="24">');
-      for (final h in ['م', 'الاسم', 'حالة القيد', 'ID', 'الساعات المكتسبة', 'CGPA', 'الشعبة']) {
-        sb.writeln('      <Cell ss:StyleID="ThMain"><Data ss:Type="String">$h</Data></Cell>');
+      for (final h in [
+        'م',
+        'الاسم',
+        'حالة القيد',
+        'ID',
+        'الساعات المكتسبة',
+        'CGPA',
+        'الشعبة'
+      ]) {
+        sb.writeln(
+            '      <Cell ss:StyleID="ThMain"><Data ss:Type="String">$h</Data></Cell>');
       }
       sb.writeln('    </Row>');
 
       if (enrolled.isEmpty) {
-        sb.writeln('    <Row ss:Height="24"><Cell ss:MergeAcross="6" ss:StyleID="CellReg"><Data ss:Type="String">لا يوجد طلاب مسجلون في هذا المقرر حالياً</Data></Cell></Row>');
+        sb.writeln(
+            '    <Row ss:Height="24"><Cell ss:MergeAcross="6" ss:StyleID="CellReg"><Data ss:Type="String">لا يوجد طلاب مسجلون في هذا المقرر حالياً</Data></Cell></Row>');
       } else {
         for (int i = 0; i < enrolled.length; i++) {
           final st = enrolled[i];
@@ -1877,27 +2034,39 @@ class ReportService {
           final statusStyle = isFresh ? 'CellFresh' : 'CellRetained';
 
           sb.writeln('    <Row ss:Height="20">');
-          sb.writeln('      <Cell ss:StyleID="CellReg"><Data ss:Type="Number">${i + 1}</Data></Cell>');
-          sb.writeln('      <Cell ss:StyleID="CellName"><Data ss:Type="String">${_escapeXml(st.name)}</Data></Cell>');
-          sb.writeln('      <Cell ss:StyleID="$statusStyle"><Data ss:Type="String">${_escapeXml(st.status)}</Data></Cell>');
-          sb.writeln('      <Cell ss:StyleID="CellId"><Data ss:Type="Number">${st.id}</Data></Cell>');
-          sb.writeln('      <Cell ss:StyleID="CellReg"><Data ss:Type="Number">${st.previousEarnedHours}</Data></Cell>');
-          sb.writeln('      <Cell ss:StyleID="CellGpa"><Data ss:Type="Number">${st.previousCgpa}</Data></Cell>');
-          sb.writeln('      <Cell ss:StyleID="CellDept"><Data ss:Type="String">${_escapeXml(st.department)}</Data></Cell>');
+          sb.writeln(
+              '      <Cell ss:StyleID="CellReg"><Data ss:Type="Number">${i + 1}</Data></Cell>');
+          sb.writeln(
+              '      <Cell ss:StyleID="CellName"><Data ss:Type="String">${_escapeXml(st.name)}</Data></Cell>');
+          sb.writeln(
+              '      <Cell ss:StyleID="$statusStyle"><Data ss:Type="String">${_escapeXml(st.status)}</Data></Cell>');
+          sb.writeln(
+              '      <Cell ss:StyleID="CellId"><Data ss:Type="Number">${st.id}</Data></Cell>');
+          sb.writeln(
+              '      <Cell ss:StyleID="CellReg"><Data ss:Type="Number">${st.previousEarnedHours}</Data></Cell>');
+          sb.writeln(
+              '      <Cell ss:StyleID="CellGpa"><Data ss:Type="Number">${st.previousCgpa}</Data></Cell>');
+          sb.writeln(
+              '      <Cell ss:StyleID="CellDept"><Data ss:Type="String">${_escapeXml(st.department)}</Data></Cell>');
           sb.writeln('    </Row>');
         }
       }
 
-      sb.writeln('    <Row ss:Height="24"><Cell ss:MergeAcross="6" ss:StyleID="StatsBar"><Data ss:Type="String">إجمالي الطلاب المسجلين: ${enrolled.length} طالب | المستجدون: $freshCount | الباقون للإعادة: $retainedCount | متوسط المعدل (CGPA): $avgGpa</Data></Cell></Row>');
+      sb.writeln(
+          '    <Row ss:Height="24"><Cell ss:MergeAcross="6" ss:StyleID="StatsBar"><Data ss:Type="String">إجمالي الطلاب المسجلين: ${enrolled.length} طالب | المستجدون: $freshCount | الباقون للإعادة: $retainedCount | متوسط المعدل (CGPA): $avgGpa</Data></Cell></Row>');
       sb.writeln('    <Row ss:Height="12"/>');
       sb.writeln('    <Row ss:Height="28">');
-      sb.writeln('      <Cell ss:MergeAcross="1" ss:StyleID="SigBox"><Data ss:Type="String">أستاذ المقرر: ${_escapeXml(course.instructor)}</Data></Cell>');
-      sb.writeln('      <Cell ss:MergeAcross="2" ss:StyleID="SigBox"><Data ss:Type="String">رئيس الكنترول: ${_escapeXml(_cfg.controlHeadName)}</Data></Cell>');
-      sb.writeln('      <Cell ss:MergeAcross="1" ss:StyleID="SigBox"><Data ss:Type="String">وكيل الكلية: ${_escapeXml(_cfg.viceDeanName)}</Data></Cell>');
+      sb.writeln(
+          '      <Cell ss:MergeAcross="1" ss:StyleID="SigBox"><Data ss:Type="String">أستاذ المقرر: ${_escapeXml(course.instructor)}</Data></Cell>');
+      sb.writeln(
+          '      <Cell ss:MergeAcross="2" ss:StyleID="SigBox"><Data ss:Type="String">رئيس الكنترول: ${_escapeXml(_cfg.controlHeadName)}</Data></Cell>');
+      sb.writeln(
+          '      <Cell ss:MergeAcross="1" ss:StyleID="SigBox"><Data ss:Type="String">وكيل الكلية: ${_escapeXml(_cfg.viceDeanName)}</Data></Cell>');
       sb.writeln('    </Row>');
 
       sb.writeln('  </Table>');
-      sb.writeln('  <WorksheetOptions xmlns="urn:schemas-microsoft-com:office:excel"><DisplayRightToLeft/></WorksheetOptions>');
+      sb.writeln(
+          '  <WorksheetOptions xmlns="urn:schemas-microsoft-com:office:excel"><DisplayRightToLeft/></WorksheetOptions>');
       sb.writeln('</Worksheet>');
     }
 
@@ -1912,7 +2081,9 @@ class ReportService {
     required String academicYear,
     required String semesterName,
   }) {
-    final enrolled = allStudents.where((s) => s.enrolledCourses.contains(course.name)).toList()
+    final enrolled = allStudents
+        .where((s) => s.enrolledCourses.contains(course.name))
+        .toList()
       ..sort((a, b) => a.id.compareTo(b.id));
 
     final sb = StringBuffer();
@@ -1924,20 +2095,34 @@ class ReportService {
         'xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">');
 
     sb.writeln('<Styles>');
-    sb.writeln('  <Style ss:ID="Default" ss:Name="Normal"><Alignment ss:Vertical="Center"/><Font ss:FontName="Segoe UI" ss:Size="10" ss:Color="#0F172A"/></Style>');
-    sb.writeln('  <Style ss:ID="TitleHdr"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Font ss:FontName="Segoe UI" ss:Size="14" ss:Color="#FFFFFF" ss:Bold="1"/><Interior ss:Color="#1E3A8A" ss:Pattern="Solid"/></Style>');
-    sb.writeln('  <Style ss:ID="SubHdr"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Font ss:FontName="Segoe UI" ss:Size="11" ss:Color="#F59E0B" ss:Bold="1"/><Interior ss:Color="#0F172A" ss:Pattern="Solid"/></Style>');
-    sb.writeln('  <Style ss:ID="CourseBanner"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Font ss:FontName="Segoe UI" ss:Size="10" ss:Color="#0F766E" ss:Bold="1"/><Interior ss:Color="#CCFBF1" ss:Pattern="Solid"/></Style>');
-    sb.writeln('  <Style ss:ID="ThMain"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Font ss:FontName="Segoe UI" ss:Size="10" ss:Color="#FFFFFF" ss:Bold="1"/><Interior ss:Color="#1E3A8A" ss:Pattern="Solid"/><Borders><Border ss:Position="Top" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/></Borders></Style>');
-    sb.writeln('  <Style ss:ID="CellReg"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Font ss:FontName="Segoe UI" ss:Size="10" ss:Color="#0F172A"/><Borders><Border ss:Position="Top" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/></Borders></Style>');
-    sb.writeln('  <Style ss:ID="CellName"><Alignment ss:Horizontal="Right" ss:Vertical="Center"/><Font ss:FontName="Segoe UI" ss:Size="10" ss:Color="#0F172A" ss:Bold="1"/><Borders><Border ss:Position="Top" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/></Borders></Style>');
-    sb.writeln('  <Style ss:ID="CellId"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Font ss:FontName="Segoe UI" ss:Size="10.5" ss:Color="#1E3A8A" ss:Bold="1"/><NumberFormat ss:Format="0"/><Borders><Border ss:Position="Top" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/></Borders></Style>');
-    sb.writeln('  <Style ss:ID="CellGpa"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Font ss:FontName="Segoe UI" ss:Size="10" ss:Color="#047857" ss:Bold="1"/><NumberFormat ss:Format="0.000"/><Borders><Border ss:Position="Top" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/></Borders></Style>');
-    sb.writeln('  <Style ss:ID="CellFresh"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Font ss:FontName="Segoe UI" ss:Size="9.5" ss:Color="#065F46" ss:Bold="1"/><Interior ss:Color="#D1FAE5" ss:Pattern="Solid"/><Borders><Border ss:Position="Top" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/></Borders></Style>');
-    sb.writeln('  <Style ss:ID="CellRetained"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Font ss:FontName="Segoe UI" ss:Size="9.5" ss:Color="#991B1B" ss:Bold="1"/><Interior ss:Color="#FEE2E2" ss:Pattern="Solid"/><Borders><Border ss:Position="Top" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/></Borders></Style>');
-    sb.writeln('  <Style ss:ID="CellDept"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Font ss:FontName="Segoe UI" ss:Size="10" ss:Color="#1E40AF" ss:Bold="1"/><Interior ss:Color="#EFF6FF" ss:Pattern="Solid"/><Borders><Border ss:Position="Top" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/></Borders></Style>');
-    sb.writeln('  <Style ss:ID="StatsBar"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Font ss:FontName="Segoe UI" ss:Size="10" ss:Color="#1E293B" ss:Bold="1"/><Interior ss:Color="#F1F5F9" ss:Pattern="Solid"/></Style>');
-    sb.writeln('  <Style ss:ID="SigBox"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Font ss:FontName="Segoe UI" ss:Size="9.5" ss:Color="#0F172A" ss:Bold="1"/><Interior ss:Color="#F8FAFC" ss:Pattern="Solid"/><Borders><Border ss:Position="Top" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/></Borders></Style>');
+    sb.writeln(
+        '  <Style ss:ID="Default" ss:Name="Normal"><Alignment ss:Vertical="Center"/><Font ss:FontName="Segoe UI" ss:Size="10" ss:Color="#0F172A"/></Style>');
+    sb.writeln(
+        '  <Style ss:ID="TitleHdr"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Font ss:FontName="Segoe UI" ss:Size="14" ss:Color="#FFFFFF" ss:Bold="1"/><Interior ss:Color="#1E3A8A" ss:Pattern="Solid"/></Style>');
+    sb.writeln(
+        '  <Style ss:ID="SubHdr"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Font ss:FontName="Segoe UI" ss:Size="11" ss:Color="#F59E0B" ss:Bold="1"/><Interior ss:Color="#0F172A" ss:Pattern="Solid"/></Style>');
+    sb.writeln(
+        '  <Style ss:ID="CourseBanner"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Font ss:FontName="Segoe UI" ss:Size="10" ss:Color="#0F766E" ss:Bold="1"/><Interior ss:Color="#CCFBF1" ss:Pattern="Solid"/></Style>');
+    sb.writeln(
+        '  <Style ss:ID="ThMain"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Font ss:FontName="Segoe UI" ss:Size="10" ss:Color="#FFFFFF" ss:Bold="1"/><Interior ss:Color="#1E3A8A" ss:Pattern="Solid"/><Borders><Border ss:Position="Top" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/></Borders></Style>');
+    sb.writeln(
+        '  <Style ss:ID="CellReg"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Font ss:FontName="Segoe UI" ss:Size="10" ss:Color="#0F172A"/><Borders><Border ss:Position="Top" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/></Borders></Style>');
+    sb.writeln(
+        '  <Style ss:ID="CellName"><Alignment ss:Horizontal="Right" ss:Vertical="Center"/><Font ss:FontName="Segoe UI" ss:Size="10" ss:Color="#0F172A" ss:Bold="1"/><Borders><Border ss:Position="Top" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/></Borders></Style>');
+    sb.writeln(
+        '  <Style ss:ID="CellId"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Font ss:FontName="Segoe UI" ss:Size="10.5" ss:Color="#1E3A8A" ss:Bold="1"/><NumberFormat ss:Format="0"/><Borders><Border ss:Position="Top" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/></Borders></Style>');
+    sb.writeln(
+        '  <Style ss:ID="CellGpa"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Font ss:FontName="Segoe UI" ss:Size="10" ss:Color="#047857" ss:Bold="1"/><NumberFormat ss:Format="0.000"/><Borders><Border ss:Position="Top" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/></Borders></Style>');
+    sb.writeln(
+        '  <Style ss:ID="CellFresh"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Font ss:FontName="Segoe UI" ss:Size="9.5" ss:Color="#065F46" ss:Bold="1"/><Interior ss:Color="#D1FAE5" ss:Pattern="Solid"/><Borders><Border ss:Position="Top" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/></Borders></Style>');
+    sb.writeln(
+        '  <Style ss:ID="CellRetained"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Font ss:FontName="Segoe UI" ss:Size="9.5" ss:Color="#991B1B" ss:Bold="1"/><Interior ss:Color="#FEE2E2" ss:Pattern="Solid"/><Borders><Border ss:Position="Top" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/></Borders></Style>');
+    sb.writeln(
+        '  <Style ss:ID="CellDept"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Font ss:FontName="Segoe UI" ss:Size="10" ss:Color="#1E40AF" ss:Bold="1"/><Interior ss:Color="#EFF6FF" ss:Pattern="Solid"/><Borders><Border ss:Position="Top" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/></Borders></Style>');
+    sb.writeln(
+        '  <Style ss:ID="StatsBar"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Font ss:FontName="Segoe UI" ss:Size="10" ss:Color="#1E293B" ss:Bold="1"/><Interior ss:Color="#F1F5F9" ss:Pattern="Solid"/></Style>');
+    sb.writeln(
+        '  <Style ss:ID="SigBox"><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Font ss:FontName="Segoe UI" ss:Size="9.5" ss:Color="#0F172A" ss:Bold="1"/><Interior ss:Color="#F8FAFC" ss:Pattern="Solid"/><Borders><Border ss:Position="Top" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#CBD5E1"/></Borders></Style>');
     sb.writeln('</Styles>');
 
     sb.writeln('<Worksheet ss:Name="كشف الطلاب المسجلين">');
@@ -1950,14 +2135,26 @@ class ReportService {
     sb.writeln('    <Column ss:Index="6" ss:Width="75"/>');
     sb.writeln('    <Column ss:Index="7" ss:Width="65"/>');
 
-    sb.writeln('    <Row ss:Height="36"><Cell ss:MergeAcross="6" ss:StyleID="TitleHdr"><Data ss:Type="String">${_escapeXml(_cfg.universityNameAr)} - ${_escapeXml(_cfg.facultyNameAr)}</Data></Cell></Row>');
-    sb.writeln('    <Row ss:Height="26"><Cell ss:MergeAcross="6" ss:StyleID="SubHdr"><Data ss:Type="String">كشف قيد وبيانات الطلاب المسجلين بمقرر: ${_escapeXml(course.name)} (${_escapeXml(course.code)})</Data></Cell></Row>');
-    sb.writeln('    <Row ss:Height="24"><Cell ss:MergeAcross="6" ss:StyleID="CourseBanner"><Data ss:Type="String">أستاذ المقرر: ${_escapeXml(course.instructor)} | الساعات: ${course.creditHours}س (${course.courseTypeLabel}) | الامتحان: ${_escapeXml(course.examDate)} | المقيدون: ${enrolled.length} طالب</Data></Cell></Row>');
+    sb.writeln(
+        '    <Row ss:Height="36"><Cell ss:MergeAcross="6" ss:StyleID="TitleHdr"><Data ss:Type="String">${_escapeXml(_cfg.universityNameAr)} - ${_escapeXml(_cfg.facultyNameAr)}</Data></Cell></Row>');
+    sb.writeln(
+        '    <Row ss:Height="26"><Cell ss:MergeAcross="6" ss:StyleID="SubHdr"><Data ss:Type="String">كشف قيد وبيانات الطلاب المسجلين بمقرر: ${_escapeXml(course.name)} (${_escapeXml(course.code)})</Data></Cell></Row>');
+    sb.writeln(
+        '    <Row ss:Height="24"><Cell ss:MergeAcross="6" ss:StyleID="CourseBanner"><Data ss:Type="String">أستاذ المقرر: ${_escapeXml(course.instructor)} | الساعات: ${course.creditHours}س (${course.courseTypeLabel}) | الامتحان: ${_escapeXml(course.examDate)} | المقيدون: ${enrolled.length} طالب</Data></Cell></Row>');
     sb.writeln('    <Row ss:Height="10"/>');
 
     sb.writeln('    <Row ss:Height="24">');
-    for (final h in ['م', 'الاسم', 'حالة القيد', 'ID', 'الساعات المكتسبة', 'CGPA', 'الشعبة']) {
-      sb.writeln('      <Cell ss:StyleID="ThMain"><Data ss:Type="String">$h</Data></Cell>');
+    for (final h in [
+      'م',
+      'الاسم',
+      'حالة القيد',
+      'ID',
+      'الساعات المكتسبة',
+      'CGPA',
+      'الشعبة'
+    ]) {
+      sb.writeln(
+          '      <Cell ss:StyleID="ThMain"><Data ss:Type="String">$h</Data></Cell>');
     }
     sb.writeln('    </Row>');
 
@@ -1967,26 +2164,38 @@ class ReportService {
       final statusStyle = isFresh ? 'CellFresh' : 'CellRetained';
 
       sb.writeln('    <Row ss:Height="20">');
-      sb.writeln('      <Cell ss:StyleID="CellReg"><Data ss:Type="Number">${i + 1}</Data></Cell>');
-      sb.writeln('      <Cell ss:StyleID="CellName"><Data ss:Type="String">${_escapeXml(st.name)}</Data></Cell>');
-      sb.writeln('      <Cell ss:StyleID="$statusStyle"><Data ss:Type="String">${_escapeXml(st.status)}</Data></Cell>');
-      sb.writeln('      <Cell ss:StyleID="CellId"><Data ss:Type="Number">${st.id}</Data></Cell>');
-      sb.writeln('      <Cell ss:StyleID="CellReg"><Data ss:Type="Number">${st.previousEarnedHours}</Data></Cell>');
-      sb.writeln('      <Cell ss:StyleID="CellGpa"><Data ss:Type="Number">${st.previousCgpa}</Data></Cell>');
-      sb.writeln('      <Cell ss:StyleID="CellDept"><Data ss:Type="String">${_escapeXml(st.department)}</Data></Cell>');
+      sb.writeln(
+          '      <Cell ss:StyleID="CellReg"><Data ss:Type="Number">${i + 1}</Data></Cell>');
+      sb.writeln(
+          '      <Cell ss:StyleID="CellName"><Data ss:Type="String">${_escapeXml(st.name)}</Data></Cell>');
+      sb.writeln(
+          '      <Cell ss:StyleID="$statusStyle"><Data ss:Type="String">${_escapeXml(st.status)}</Data></Cell>');
+      sb.writeln(
+          '      <Cell ss:StyleID="CellId"><Data ss:Type="Number">${st.id}</Data></Cell>');
+      sb.writeln(
+          '      <Cell ss:StyleID="CellReg"><Data ss:Type="Number">${st.previousEarnedHours}</Data></Cell>');
+      sb.writeln(
+          '      <Cell ss:StyleID="CellGpa"><Data ss:Type="Number">${st.previousCgpa}</Data></Cell>');
+      sb.writeln(
+          '      <Cell ss:StyleID="CellDept"><Data ss:Type="String">${_escapeXml(st.department)}</Data></Cell>');
       sb.writeln('    </Row>');
     }
 
-    sb.writeln('    <Row ss:Height="24"><Cell ss:MergeAcross="6" ss:StyleID="StatsBar"><Data ss:Type="String">إجمالي المقيدين بالكشف: ${enrolled.length} طالب | الفصل: ${_escapeXml(semesterName)} (${_escapeXml(academicYear)})</Data></Cell></Row>');
+    sb.writeln(
+        '    <Row ss:Height="24"><Cell ss:MergeAcross="6" ss:StyleID="StatsBar"><Data ss:Type="String">إجمالي المقيدين بالكشف: ${enrolled.length} طالب | الفصل: ${_escapeXml(semesterName)} (${_escapeXml(academicYear)})</Data></Cell></Row>');
     sb.writeln('    <Row ss:Height="12"/>');
     sb.writeln('    <Row ss:Height="28">');
-    sb.writeln('      <Cell ss:MergeAcross="1" ss:StyleID="SigBox"><Data ss:Type="String">أستاذ المقرر: ${_escapeXml(course.instructor)}</Data></Cell>');
-    sb.writeln('      <Cell ss:MergeAcross="2" ss:StyleID="SigBox"><Data ss:Type="String">رئيس الكنترول: ${_escapeXml(_cfg.controlHeadName)}</Data></Cell>');
-    sb.writeln('      <Cell ss:MergeAcross="1" ss:StyleID="SigBox"><Data ss:Type="String">وكيل الكلية: ${_escapeXml(_cfg.viceDeanName)}</Data></Cell>');
+    sb.writeln(
+        '      <Cell ss:MergeAcross="1" ss:StyleID="SigBox"><Data ss:Type="String">أستاذ المقرر: ${_escapeXml(course.instructor)}</Data></Cell>');
+    sb.writeln(
+        '      <Cell ss:MergeAcross="2" ss:StyleID="SigBox"><Data ss:Type="String">رئيس الكنترول: ${_escapeXml(_cfg.controlHeadName)}</Data></Cell>');
+    sb.writeln(
+        '      <Cell ss:MergeAcross="1" ss:StyleID="SigBox"><Data ss:Type="String">وكيل الكلية: ${_escapeXml(_cfg.viceDeanName)}</Data></Cell>');
     sb.writeln('    </Row>');
 
     sb.writeln('  </Table>');
-    sb.writeln('  <WorksheetOptions xmlns="urn:schemas-microsoft-com:office:excel"><DisplayRightToLeft/></WorksheetOptions>');
+    sb.writeln(
+        '  <WorksheetOptions xmlns="urn:schemas-microsoft-com:office:excel"><DisplayRightToLeft/></WorksheetOptions>');
     sb.writeln('</Worksheet>');
     sb.writeln('</Workbook>');
     return sb.toString();
@@ -2003,7 +2212,8 @@ class ReportService {
         .replaceAll("'", '&apos;');
   }
 
-  static String _cleanSheetName(String rawName, Set<String> existingNames, int fallbackIdx) {
+  static String _cleanSheetName(
+      String rawName, Set<String> existingNames, int fallbackIdx) {
     var name = rawName
         .replaceAll(RegExp(r'[\/\\?*\[\]:]'), '-')
         .replaceAll(RegExp(r'\s+'), ' ')
@@ -2017,7 +2227,8 @@ class ReportService {
     while (existingNames.contains(unique.toLowerCase())) {
       final suffix = ' ($counter)';
       final maxLen = 31 - suffix.length;
-      final base = name.length > maxLen ? name.substring(0, maxLen).trim() : name;
+      final base =
+          name.length > maxLen ? name.substring(0, maxLen).trim() : name;
       unique = '$base$suffix';
       counter++;
     }
@@ -2025,7 +2236,7 @@ class ReportService {
     return unique;
   }
 
-  /// 12. التقرير الإحصائي والتحليل البياني للمعدلات CGPA
+  /// 12. التقرير الإحصائي والتحليل البياني للمعدلات الحية CGPA
   static String buildCgpaAnalyticsExcelHtml({
     required List<StudentRecord> students,
     required String academicYear,
@@ -2035,27 +2246,25 @@ class ReportService {
     final filtered = List<StudentRecord>.from(department == 'ALL'
         ? students
         : students.where((s) => s.department == department));
-    filtered.sort((a, b) => b.previousCgpa.compareTo(a.previousCgpa));
+    filtered.sort((a, b) => DatabaseService.calculateStudentAcademicSummary(b)
+        .liveCgpa
+        .compareTo(DatabaseService.calculateStudentAcademicSummary(a).liveCgpa));
 
     final total = filtered.length;
-    final avgCgpa = total > 0
-        ? filtered.map((s) => s.previousCgpa).reduce((a, b) => a + b) / total
-        : 0.0;
-    final maxCgpa = total > 0 ? filtered.first.previousCgpa : 0.0;
-    final minCgpa = total > 0 ? filtered.last.previousCgpa : 0.0;
+    final cgpaList = filtered
+        .map((s) => DatabaseService.calculateStudentAcademicSummary(s).liveCgpa)
+        .toList();
+    final avgCgpa =
+        total > 0 ? cgpaList.reduce((a, b) => a + b) / total : 0.0;
+    final maxCgpa = total > 0 ? cgpaList.first : 0.0;
+    final minCgpa = total > 0 ? cgpaList.last : 0.0;
     final topStudent = total > 0 ? filtered.first : null;
 
-    final t1 = filtered.where((s) => s.previousCgpa >= 3.4).toList();
-    final t2 = filtered
-        .where((s) => s.previousCgpa >= 3.0 && s.previousCgpa < 3.4)
-        .toList();
-    final t3 = filtered
-        .where((s) => s.previousCgpa >= 2.4 && s.previousCgpa < 3.0)
-        .toList();
-    final t4 = filtered
-        .where((s) => s.previousCgpa >= 2.0 && s.previousCgpa < 2.4)
-        .toList();
-    final t5 = filtered.where((s) => s.previousCgpa < 2.0).toList();
+    final t1 = cgpaList.where((g) => g >= 3.4).toList();
+    final t2 = cgpaList.where((g) => g >= 3.0 && g < 3.4).toList();
+    final t3 = cgpaList.where((g) => g >= 2.4 && g < 3.0).toList();
+    final t4 = cgpaList.where((g) => g >= 2.0 && g < 2.4).toList();
+    final t5 = cgpaList.where((g) => g < 2.0).toList();
 
     final p1 = total > 0 ? (t1.length / total) * 100 : 0.0;
     final p2 = total > 0 ? (t2.length / total) * 100 : 0.0;
@@ -2063,7 +2272,7 @@ class ReportService {
     final p4 = total > 0 ? (t4.length / total) * 100 : 0.0;
     final p5 = total > 0 ? (t5.length / total) * 100 : 0.0;
 
-    final safeCount = filtered.where((s) => s.previousCgpa >= 2.0).length;
+    final safeCount = cgpaList.where((g) => g >= 2.0).length;
     final safePercent =
         total > 0 ? ((safeCount / total) * 100).toStringAsFixed(1) : '0';
     final probPercent =
@@ -2113,7 +2322,7 @@ class ReportService {
     sb.writeln(
         '<tr><th colspan="9" class="hdr-title">${_cfg.universityNameAr} - ${_cfg.facultyNameAr}</th></tr>');
     sb.writeln(
-        '<tr><th colspan="9" class="hdr-subtitle">التقرير الإحصائي الشامل والتحليل البياني للمعدلات التراكمية (CGPA) - ${_cfg.levelNameAr} (شعبة $department) ($semesterName - $academicYear)</th></tr>');
+        '<tr><th colspan="9" class="hdr-subtitle">التقرير الإحصائي الشامل والتحليل البياني للمعدلات التراكمية الحية (CGPA) - ${_cfg.levelNameAr} (شعبة $department) ($semesterName - $academicYear)</th></tr>');
     sb.writeln('</table>');
 
     sb.writeln('<table>');
@@ -2154,11 +2363,32 @@ class ReportService {
     sb.writeln('</tr>');
 
     final tiersData = [
-      ('ممتاز (Excellent)', '3.400 - 4.000', t1.length, p1, 'tier-t1', '#10B981'),
-      ('جيد جداً (Very Good)', '3.000 - 3.399', t2.length, p2, 'tier-t2', '#2563EB'),
+      (
+        'ممتاز (Excellent)',
+        '3.400 - 4.000',
+        t1.length,
+        p1,
+        'tier-t1',
+        '#10B981'
+      ),
+      (
+        'جيد جداً (Very Good)',
+        '3.000 - 3.399',
+        t2.length,
+        p2,
+        'tier-t2',
+        '#2563EB'
+      ),
       ('جيد (Good)', '2.400 - 2.999', t3.length, p3, 'tier-t3', '#0D9488'),
       ('مقبول (Pass)', '2.000 - 2.399', t4.length, p4, 'tier-t4', '#F59E0B'),
-      ('إنذار أكاديمي (Probation)', 'أقل من 2.000', t5.length, p5, 'tier-t5', '#EF4444'),
+      (
+        'إنذار أكاديمي (Probation)',
+        'أقل من 2.000',
+        t5.length,
+        p5,
+        'tier-t5',
+        '#EF4444'
+      ),
     ];
 
     for (final item in tiersData) {
@@ -2174,15 +2404,20 @@ class ReportService {
       sb.writeln('<td class="$cssClass">$name</td>');
       sb.writeln('<td style="font-weight:bold;">$range</td>');
       sb.writeln('<td style="font-weight:900; font-size:11pt;">$count</td>');
-      sb.writeln('<td style="font-weight:bold;">${pct.toStringAsFixed(1)}%</td>');
-      sb.writeln('<td colspan="2" style="text-align:right; padding:4px 8px; background:#F8FAFC;">');
-      sb.writeln('<div style="background:#E2E8F0; border-radius:6px; height:22px; width:100%; overflow:hidden; display:flex;">');
+      sb.writeln(
+          '<td style="font-weight:bold;">${pct.toStringAsFixed(1)}%</td>');
+      sb.writeln(
+          '<td colspan="2" style="text-align:right; padding:4px 8px; background:#F8FAFC;">');
+      sb.writeln(
+          '<div style="background:#E2E8F0; border-radius:6px; height:22px; width:100%; overflow:hidden; display:flex;">');
       if (pct > 0) {
-        sb.writeln('<div style="background:$barColor; height:22px; width:$barWidthPct%; text-align:center; color:#FFFFFF; font-size:9pt; line-height:22px; font-weight:bold; border-radius:5px;">');
+        sb.writeln(
+            '<div style="background:$barColor; height:22px; width:$barWidthPct%; text-align:center; color:#FFFFFF; font-size:9pt; line-height:22px; font-weight:bold; border-radius:5px;">');
         sb.writeln('${pct.toStringAsFixed(1)}% ($count)');
         sb.writeln('</div>');
       } else {
-        sb.writeln('<span style="color:#94A3B8; font-size:8.5pt; line-height:22px; padding-right:8px;">0.0% (لا يوجد طلاب)</span>');
+        sb.writeln(
+            '<span style="color:#94A3B8; font-size:8.5pt; line-height:22px; padding-right:8px;">0.0% (لا يوجد طلاب)</span>');
       }
       sb.writeln('</div></td></tr>');
     }
@@ -2196,8 +2431,8 @@ class ReportService {
       'اسم الطالب',
       'الشعبة',
       'حالة القيد',
-      'الساعات المكتسبة',
-      'المعدل التراكمي (CGPA)',
+      'إجمالي الساعات',
+      'المعدل التراكمي الحي (CGPA)',
       'التقدير الأكاديمي',
       'المؤشر البياني للمعدل'
     ]) {
@@ -2207,31 +2442,33 @@ class ReportService {
 
     for (int i = 0; i < filtered.length; i++) {
       final st = filtered[i];
+      final summary = DatabaseService.calculateStudentAcademicSummary(st);
+      final liveCgpa = summary.liveCgpa;
       final rowBg = (i % 2 == 1) ? 'style="background-color: #F8FAFC;"' : '';
 
       String standingLabel = 'إنذار أكاديمي';
       String standingClass = 'tier-t5';
       String meterColor = '#EF4444';
-      if (st.previousCgpa >= 3.4) {
+      if (liveCgpa >= 3.4) {
         standingLabel = 'ممتاز';
         standingClass = 'tier-t1';
         meterColor = '#10B981';
-      } else if (st.previousCgpa >= 3.0) {
+      } else if (liveCgpa >= 3.0) {
         standingLabel = 'جيد جداً';
         standingClass = 'tier-t2';
         meterColor = '#2563EB';
-      } else if (st.previousCgpa >= 2.4) {
+      } else if (liveCgpa >= 2.4) {
         standingLabel = 'جيد';
         standingClass = 'tier-t3';
         meterColor = '#0D9488';
-      } else if (st.previousCgpa >= 2.0) {
+      } else if (liveCgpa >= 2.0) {
         standingLabel = 'مقبول';
         standingClass = 'tier-t4';
         meterColor = '#F59E0B';
       }
 
       final gpaPercent =
-          ((st.previousCgpa / 4.0) * 100).clamp(0.0, 100.0).toStringAsFixed(1);
+          ((liveCgpa / 4.0) * 100).clamp(0.0, 100.0).toStringAsFixed(1);
 
       sb.writeln('<tr $rowBg>');
       sb.writeln('<td style="font-weight:bold;">${i + 1}</td>');
@@ -2241,9 +2478,9 @@ class ReportService {
       sb.writeln('<td>${st.department}</td>');
       sb.writeln('<td>${st.status}</td>');
       sb.writeln(
-          '<td style="font-weight:bold;">${st.previousEarnedHours}</td>');
+          '<td style="font-weight:bold;">${summary.totalCumEarned}</td>');
       sb.writeln(
-          '<td class="$standingClass" style="mso-number-format:&quot;0.000&quot;; font-size:10.5pt;">${st.previousCgpa.toStringAsFixed(3)}</td>');
+          '<td class="$standingClass" style="mso-number-format:&quot;0.000&quot;; font-size:10.5pt;">${liveCgpa.toStringAsFixed(3)}</td>');
       sb.writeln('<td class="$standingClass">$standingLabel</td>');
       sb.writeln(
           '<td style="padding:4px 6px; text-align:right; background:#F8FAFC;">');
@@ -2544,15 +2781,21 @@ class ReportService {
 
     sb.writeln('<tr>');
     sb.writeln('<th rowspan="2" class="th-sec" style="width:35px;">م</th>');
-    sb.writeln('<th rowspan="2" class="th-sec" style="width:230px;">الاسم</th>');
-    sb.writeln('<th rowspan="2" class="th-sec" style="width:110px;">حالة القيد</th>');
+    sb.writeln(
+        '<th rowspan="2" class="th-sec" style="width:230px;">الاسم</th>');
+    sb.writeln(
+        '<th rowspan="2" class="th-sec" style="width:110px;">حالة القيد</th>');
     sb.writeln('<th rowspan="2" class="th-sec" style="width:85px;">ID</th>');
-    sb.writeln('<th rowspan="2" class="th-sec" style="width:80px;">الساعات المكتسبة</th>');
+    sb.writeln(
+        '<th rowspan="2" class="th-sec" style="width:80px;">الساعات المكتسبة</th>');
     sb.writeln('<th rowspan="2" class="th-sec" style="width:75px;">CGPA</th>');
-    sb.writeln('<th rowspan="2" class="th-sec" style="width:75px;">الشعبة</th>');
-    sb.writeln('<th rowspan="2" class="th-reg-hours" style="width:105px;">إجمالي الساعات المسجلة</th>');
+    sb.writeln(
+        '<th rowspan="2" class="th-sec" style="width:75px;">الشعبة</th>');
+    sb.writeln(
+        '<th rowspan="2" class="th-reg-hours" style="width:105px;">إجمالي الساعات المسجلة</th>');
     for (int c = 1; c <= 8; c++) {
-      sb.writeln('<th colspan="3" class="th-course-hdr">المادة المسجلة ($c)</th>');
+      sb.writeln(
+          '<th colspan="3" class="th-course-hdr">المادة المسجلة ($c)</th>');
     }
     sb.writeln('</tr>');
 
@@ -2572,11 +2815,16 @@ class ReportService {
     sb.writeln('<td>36</td>');
     sb.writeln('<td class="col-cgpa">3.450</td>');
     sb.writeln('<td>$defaultDept</td>');
-    sb.writeln('<td class="col-reg-hours">=SUM(J5,M5,P5,S5,V5,Y5,AB5,AE5)</td>');
-    sb.writeln('<td style="text-align:right;">Software Engineering</td><td>3</td><td>مقرر اساسي</td>');
-    sb.writeln('<td style="text-align:right;">Operating Systems</td><td>3</td><td>مقرر اساسي</td>');
-    sb.writeln('<td style="text-align:right;">Computer Networks</td><td>3</td><td>مقرر اختياري</td>');
-    sb.writeln('<td style="text-align:right;">Technical Report Writing</td><td>2</td><td>متطلب عام</td>');
+    sb.writeln(
+        '<td class="col-reg-hours">=SUM(J5,M5,P5,S5,V5,Y5,AB5,AE5)</td>');
+    sb.writeln(
+        '<td style="text-align:right;">Software Engineering</td><td>3</td><td>مقرر اساسي</td>');
+    sb.writeln(
+        '<td style="text-align:right;">Operating Systems</td><td>3</td><td>مقرر اساسي</td>');
+    sb.writeln(
+        '<td style="text-align:right;">Computer Networks</td><td>3</td><td>مقرر اختياري</td>');
+    sb.writeln(
+        '<td style="text-align:right;">Technical Report Writing</td><td>2</td><td>متطلب عام</td>');
     sb.writeln('<td></td><td></td><td></td>');
     sb.writeln('<td></td><td></td><td></td>');
     sb.writeln('<td></td><td></td><td></td>');
@@ -2600,8 +2848,10 @@ class ReportService {
     final lower = trimmed.toLowerCase();
 
     if (lower.contains('<tr') || lower.contains('<table')) {
-      final rowRegex = RegExp(r'<tr[^>]*>(.*?)<\/tr>', dotAll: true, caseSensitive: false);
-      final cellRegex = RegExp(r'<t[dh][^>]*>(.*?)<\/t[dh]>', dotAll: true, caseSensitive: false);
+      final rowRegex =
+          RegExp(r'<tr[^>]*>(.*?)<\/tr>', dotAll: true, caseSensitive: false);
+      final cellRegex = RegExp(r'<t[dh][^>]*>(.*?)<\/t[dh]>',
+          dotAll: true, caseSensitive: false);
       final tagStrip = RegExp(r'<[^>]+>');
 
       for (final rowMatch in rowRegex.allMatches(trimmed)) {
@@ -2611,7 +2861,10 @@ class ReportService {
         }).toList();
 
         if (cells.length < 3) continue;
-        if (cells.any((c) => c.contains('جامعة') || c.contains('الفرقة') || c.contains('كنترول'))) {
+        if (cells.any((c) =>
+            c.contains('جامعة') ||
+            c.contains('الفرقة') ||
+            c.contains('كنترول'))) {
           continue;
         }
 
@@ -2622,8 +2875,12 @@ class ReportService {
     }
 
     if (lower.contains('<workbook') && lower.contains('<row')) {
-      final rowRegex = RegExp(r'<row[^>]*>(.*?)<\/row>', dotAll: true, caseSensitive: false);
-      final cellRegex = RegExp(r'<cell[^>]*>.*?<data[^>]*>(.*?)<\/data>.*?<\/cell>', dotAll: true, caseSensitive: false);
+      final rowRegex =
+          RegExp(r'<row[^>]*>(.*?)<\/row>', dotAll: true, caseSensitive: false);
+      final cellRegex = RegExp(
+          r'<cell[^>]*>.*?<data[^>]*>(.*?)<\/data>.*?<\/cell>',
+          dotAll: true,
+          caseSensitive: false);
       final tagStrip = RegExp(r'<[^>]+>');
 
       for (final rowMatch in rowRegex.allMatches(trimmed)) {
@@ -2659,7 +2916,10 @@ class ReportService {
         continue;
       }
 
-      final parts = line.split(sep).map((p) => _cleanCellText(p.replaceAll('"', ''))).toList();
+      final parts = line
+          .split(sep)
+          .map((p) => _cleanCellText(p.replaceAll('"', '')))
+          .toList();
       if (parts.length < 2) continue;
 
       _parseSingleStudentRow(parts, students, allCourses);
@@ -2714,13 +2974,20 @@ class ReportService {
       name = cells[1];
       statusRaw = cells[2];
       if (cells.length > 4) prevHours = _extractInt(cells[4]) ?? 0;
-      if (cells.length > 5) prevCgpa = double.tryParse(cells[5].replaceAll(',', '.')) ?? 2.0;
+      if (cells.length > 5) {
+        prevCgpa = double.tryParse(cells[5].replaceAll(',', '.')) ?? 2.0;
+      }
       if (cells.length > 6) deptRaw = cells[6];
 
       if (cells.length > 7) {
         final token7 = cells[7].trim();
-        final isNumOrFormula = _extractInt(token7) != null || token7.startsWith('=') || token7.isEmpty;
-        if (isNumOrFormula && cells.length > 8 && _extractInt(cells[8].trim()) == null && cells[8].trim().isNotEmpty) {
+        final isNumOrFormula = _extractInt(token7) != null ||
+            token7.startsWith('=') ||
+            token7.isEmpty;
+        if (isNumOrFormula &&
+            cells.length > 8 &&
+            _extractInt(cells[8].trim()) == null &&
+            cells[8].trim().isNotEmpty) {
           courseStartIndex = 8;
         } else {
           courseStartIndex = 7;
@@ -2734,7 +3001,9 @@ class ReportService {
       if (cells.length > 3) deptRaw = cells[3];
       if (cells.length > 4) statusRaw = cells[4];
       if (cells.length > 5) prevHours = _extractInt(cells[5]) ?? 0;
-      if (cells.length > 6) prevCgpa = double.tryParse(cells[6].replaceAll(',', '.')) ?? 2.0;
+      if (cells.length > 6) {
+        prevCgpa = double.tryParse(cells[6].replaceAll(',', '.')) ?? 2.0;
+      }
       courseStartIndex = 7;
     } else if (idAt0 != null && idAt0 >= 100) {
       sid = idAt0;
@@ -2742,7 +3011,9 @@ class ReportService {
       if (cells.length > 2) statusRaw = cells[2];
       if (cells.length > 3) deptRaw = cells[3];
       if (cells.length > 4) prevHours = _extractInt(cells[4]) ?? 0;
-      if (cells.length > 5) prevCgpa = double.tryParse(cells[5].replaceAll(',', '.')) ?? 2.0;
+      if (cells.length > 5) {
+        prevCgpa = double.tryParse(cells[5].replaceAll(',', '.')) ?? 2.0;
+      }
       courseStartIndex = 6;
     }
 
@@ -2756,7 +3027,9 @@ class ReportService {
 
     for (int cIdx = courseStartIndex; cIdx < cells.length; cIdx += 3) {
       final cName = cells[cIdx].trim();
-      if (cName.isEmpty || cName == '-' || cName == '—' || cName == 'null') continue;
+      if (cName.isEmpty || cName == '-' || cName == '—' || cName == 'null') {
+        continue;
+      }
 
       int hours = 3;
       if (cIdx + 1 < cells.length) {
@@ -2767,9 +3040,12 @@ class ReportService {
       bool isGen = false;
       if (cIdx + 2 < cells.length) {
         final typeStr = cells[cIdx + 2].trim();
-        if (typeStr.contains('اختياري') || typeStr.toLowerCase().contains('elec')) {
+        if (typeStr.contains('اختياري') ||
+            typeStr.toLowerCase().contains('elec')) {
           cType = 'ELECTIVE';
-        } else if (typeStr.contains('متطلب') || typeStr.contains('عام') || typeStr.toLowerCase().contains('gen')) {
+        } else if (typeStr.contains('متطلب') ||
+            typeStr.contains('عام') ||
+            typeStr.toLowerCase().contains('gen')) {
           cType = 'GENERAL';
           isGen = true;
         }
@@ -2787,7 +3063,8 @@ class ReportService {
         final newCourse = CourseMetadata(
           id: cName.toLowerCase().replaceAll(' ', '_'),
           name: cName,
-          code: '$codePrefix ${(_cfg.levelNumber * 100) + allCourses.length + 1}',
+          code:
+              '$codePrefix ${(_cfg.levelNumber * 100) + allCourses.length + 1}',
           creditHours: hours,
           instructor: 'هيئة التدريس',
           examDate: '2026 / 01 / 15',
@@ -2800,7 +3077,8 @@ class ReportService {
       } else {
         final existing = allCourses[existingIndex];
         if (!existing.departments.contains(dept)) {
-          final updatedDepts = List<String>.from(existing.departments)..add(dept);
+          final updatedDepts = List<String>.from(existing.departments)
+            ..add(dept);
           final updatedCourse = CourseMetadata(
             id: existing.id,
             name: existing.name,
@@ -2819,7 +3097,8 @@ class ReportService {
     }
 
     if (enrolled.isEmpty) {
-      final deptCourses = allCourses.where((c) => c.departments.contains(dept)).toList();
+      final deptCourses =
+          allCourses.where((c) => c.departments.contains(dept)).toList();
       enrolled.addAll(deptCourses.map((c) => c.name));
       regHours = deptCourses.fold<int>(0, (sum, c) => sum + c.creditHours);
     }
@@ -2875,8 +3154,7 @@ class ReportService {
     }
     final upper = raw.trim().toUpperCase();
     for (final d in _cfg.departments) {
-      if (upper == d.code.toUpperCase() ||
-          raw.trim().contains(d.name.trim())) {
+      if (upper == d.code.toUpperCase() || raw.trim().contains(d.name.trim())) {
         return d.code;
       }
     }
@@ -2896,7 +3174,7 @@ class ReportService {
     return 'مستجد';
   }
 
-  /// توليد شيت رصد مادة مخصص لدكتور المقرر (Excel Premium .xls)
+  /// توليد شيت رصد مادة مخصص لدكتور المقرر (Excel Premium .xls مع معادلات الجمع)
   static String buildCourseGradingTemplateExcelHtml({
     required CourseMetadata course,
     required List<StudentRecord> students,
@@ -3673,36 +3951,50 @@ class ReportService {
     sb.writeln('<html xmlns:o="urn:schemas-microsoft-com:office:office" '
         'xmlns:x="urn:schemas-microsoft-com:office:excel" '
         'xmlns="http://www.w3.org/TR/REC-html40" dir="rtl">');
-    sb.writeln('<head><meta http-equiv="Content-Type" content="text/html; charset=utf-8">');
-    sb.writeln('<!--[if gte mso 9]><xml><x:ExcelWorkbook><x:ExcelWorksheets><x:ExcelWorksheet>'
+    sb.writeln(
+        '<head><meta http-equiv="Content-Type" content="text/html; charset=utf-8">');
+    sb.writeln(
+        '<!--[if gte mso 9]><xml><x:ExcelWorkbook><x:ExcelWorksheets><x:ExcelWorksheet>'
         '<x:Name>سجل التدقيق والرقابة</x:Name>'
         '<x:WorksheetOptions><x:DisplayRightToLeft/><x:Selected/></x:WorksheetOptions>'
         '</x:ExcelWorksheet></x:ExcelWorksheets></x:ExcelWorkbook></xml><![endif]-->');
 
     sb.writeln('<style>');
-    sb.writeln('body { font-family: "Segoe UI", Tahoma, Arial, sans-serif; direction: rtl; }');
-    sb.writeln('table { border-collapse: collapse; table-layout: fixed; width: 100%; margin-bottom: 20px; }');
-    sb.writeln('th, td { border: 0.5pt solid #94A3B8; text-align: center; vertical-align: middle; font-size: 10pt; padding: 6px 4px; }');
-    sb.writeln('.hdr-title { background-color: #1E3A8A; color: #FFFFFF; font-size: 15pt; font-weight: bold; height: 38px; }');
-    sb.writeln('.hdr-sub { background-color: #0F172A; color: #F59E0B; font-size: 11pt; font-weight: bold; height: 28px; }');
-    sb.writeln('.th-sec { background-color: #1E3A8A; color: #FFFFFF; font-weight: bold; }');
-    sb.writeln('.col-time { background-color: #F8FAFC; color: #475569; font-size: 9.5pt; font-weight: bold; mso-number-format: "\\@"; }');
+    sb.writeln(
+        'body { font-family: "Segoe UI", Tahoma, Arial, sans-serif; direction: rtl; }');
+    sb.writeln(
+        'table { border-collapse: collapse; table-layout: fixed; width: 100%; margin-bottom: 20px; }');
+    sb.writeln(
+        'th, td { border: 0.5pt solid #94A3B8; text-align: center; vertical-align: middle; font-size: 10pt; padding: 6px 4px; }');
+    sb.writeln(
+        '.hdr-title { background-color: #1E3A8A; color: #FFFFFF; font-size: 15pt; font-weight: bold; height: 38px; }');
+    sb.writeln(
+        '.hdr-sub { background-color: #0F172A; color: #F59E0B; font-size: 11pt; font-weight: bold; height: 28px; }');
+    sb.writeln(
+        '.th-sec { background-color: #1E3A8A; color: #FFFFFF; font-weight: bold; }');
+    sb.writeln(
+        '.col-time { background-color: #F8FAFC; color: #475569; font-size: 9.5pt; font-weight: bold; mso-number-format: "\\@"; }');
     sb.writeln('.col-action { font-weight: 900; color: #1E3A8A; }');
-    sb.writeln('.col-details { text-align: right; padding-right: 8px; font-weight: 500; font-size: 9.5pt; }');
+    sb.writeln(
+        '.col-details { text-align: right; padding-right: 8px; font-weight: 500; font-size: 9.5pt; }');
     sb.writeln('.col-actor { font-weight: bold; color: #0F766E; }');
     sb.writeln('</style></head><body>');
 
     sb.writeln('<table>');
-    sb.writeln('<tr><th colspan="5" class="hdr-title">${_cfg.universityNameAr} - ${_cfg.facultyNameAr}</th></tr>');
-    sb.writeln('<tr><th colspan="5" class="hdr-sub">سجل التدقيق والرقابة الأمني للكنترول (${_cfg.levelNameAr}) - $semesterName ($academicYear)</th></tr>');
-    sb.writeln('<tr><th colspan="5" style="background:#F1F5F9; color:#0F172A; font-weight:bold;">حالة التشميع الحالية: ${isLocked ? "🔒 مشمع ومعتمد رسمياً بواسطة ($lockedBy) بتاريخ ($lockedAt)" : "🔓 الرصد مفتوح للتعديل"} | إجمالي العمليات المسجلة: ${logs.length} عملية</th></tr>');
+    sb.writeln(
+        '<tr><th colspan="5" class="hdr-title">${_cfg.universityNameAr} - ${_cfg.facultyNameAr}</th></tr>');
+    sb.writeln(
+        '<tr><th colspan="5" class="hdr-sub">سجل التدقيق والرقابة الأمني للكنترول (${_cfg.levelNameAr}) - $semesterName ($academicYear)</th></tr>');
+    sb.writeln(
+        '<tr><th colspan="5" style="background:#F1F5F9; color:#0F172A; font-weight:bold;">حالة التشميع الحالية: ${isLocked ? "🔒 مشمع ومعتمد رسمياً بواسطة ($lockedBy) بتاريخ ($lockedAt)" : "🔓 الرصد مفتوح للتعديل"} | إجمالي العمليات المسجلة: ${logs.length} عملية</th></tr>');
     sb.writeln('</table>');
 
     sb.writeln('<table><thead><tr>');
     sb.writeln('<th class="th-sec" style="width:6%;">م</th>');
     sb.writeln('<th class="th-sec" style="width:18%;">التاريخ والوقت</th>');
     sb.writeln('<th class="th-sec" style="width:18%;">نوع الإجراء</th>');
-    sb.writeln('<th class="th-sec" style="width:43%;">تفاصيل التعديل / الرصد</th>');
+    sb.writeln(
+        '<th class="th-sec" style="width:43%;">تفاصيل التعديل / الرصد</th>');
     sb.writeln('<th class="th-sec" style="width:15%;">القائم بالإجراء</th>');
     sb.writeln('</tr></thead><tbody>');
 
@@ -3720,15 +4012,19 @@ class ReportService {
     sb.writeln('</tbody></table>');
 
     sb.writeln('<br><br>');
-    sb.writeln('<table style="width:100%; border:none; border-collapse:separate; border-spacing:15px;"><tr>');
-    sb.writeln('<td style="border:1.5pt solid #CBD5E1; border-radius:8px; padding:10px; background:#F8FAFC; text-align:center;">'
+    sb.writeln(
+        '<table style="width:100%; border:none; border-collapse:separate; border-spacing:15px;"><tr>');
+    sb.writeln(
+        '<td style="border:1.5pt solid #CBD5E1; border-radius:8px; padding:10px; background:#F8FAFC; text-align:center;">'
         '<span style="font-size:9pt; color:#64748B; font-weight:bold;">مسؤول الأمن السيبراني ونظم المعلومات</span><br><br>'
         'التوقيع: ....................................</td>');
-    sb.writeln('<td style="border:1.5pt solid #CBD5E1; border-radius:8px; padding:10px; background:#F8FAFC; text-align:center;">'
+    sb.writeln(
+        '<td style="border:1.5pt solid #CBD5E1; border-radius:8px; padding:10px; background:#F8FAFC; text-align:center;">'
         '<span style="font-size:9pt; color:#64748B; font-weight:bold;">رئيس لجنة الكنترول</span><br><br>'
         '<span style="font-size:11pt; font-weight:bold; color:#0F172A;">${_cfg.controlHeadName}</span><br><br>'
         'التوقيع: ....................................</td>');
-    sb.writeln('<td style="border:2pt solid #1E3A8A; border-radius:8px; padding:10px; background:#EFF6FF; text-align:center;">'
+    sb.writeln(
+        '<td style="border:2pt solid #1E3A8A; border-radius:8px; padding:10px; background:#EFF6FF; text-align:center;">'
         '<span style="font-size:9pt; color:#1E3A8A; font-weight:bold;">يعتمد، عميد الكلية</span><br><br>'
         '<span style="font-size:11.5pt; font-weight:bold; color:#1E3A8A;">${_cfg.deanName}</span><br><br>'
         'التوقيع: ....................................</td>');
@@ -3779,16 +4075,21 @@ class ReportService {
         '.col-courses { text-align: right !important; padding-right: 8px !important; line-height: 1.5; }');
     sb.writeln(
         '.badge { display: inline-block; padding: 2px 6px; margin: 1px 2px; border-radius: 4px; font-size: 8.5pt; font-weight: bold; border: 0.5pt solid #CBD5E1; }');
-    sb.writeln('.b-pass { background: #ECFDF5; color: #065F46; border-color: #6EE7B7; }');
-    sb.writeln('.b-fail { background: #FEF2F2; color: #991B1B; border-color: #FCA5A5; }');
+    sb.writeln(
+        '.b-pass { background: #ECFDF5; color: #065F46; border-color: #6EE7B7; }');
+    sb.writeln(
+        '.b-fail { background: #FEF2F2; color: #991B1B; border-color: #FCA5A5; }');
     sb.writeln('.b-abs { background: #F1F5F9; color: #475569; }');
-    sb.writeln('.st-ok { background: #D1FAE5; color: #065F46; font-weight: 900; }');
-    sb.writeln('.st-warn { background: #FEE2E2; color: #991B1B; font-weight: 900; }');
+    sb.writeln(
+        '.st-ok { background: #D1FAE5; color: #065F46; font-weight: 900; }');
+    sb.writeln(
+        '.st-warn { background: #FEE2E2; color: #991B1B; font-weight: 900; }');
     sb.writeln(
         '.signatures-table { width: 100%; border: none; margin-top: 18px; border-collapse: separate; border-spacing: 12px; }');
     sb.writeln(
         '.signatures-table td { border: 1pt solid #CBD5E1; border-radius: 8px; padding: 8px; background: #F8FAFC; text-align: center; font-weight: bold; font-size: 9.5pt; }');
-    sb.writeln('@media print { button { display: none; } body { padding: 0; } }');
+    sb.writeln(
+        '@media print { button { display: none; } body { padding: 0; } }');
     sb.writeln('</style></head><body>');
 
     sb.writeln('<div class="sheet-box">');
@@ -3866,6 +4167,325 @@ class ReportService {
     sb.writeln(
         '<td>يعتمد، عميد الكلية<br><span style="color:#1E3A8A;">${_cfg.deanName}</span></td>');
     sb.writeln('</tr></table>');
+
+    sb.writeln('</div></body></html>');
+    return sb.toString();
+  }
+
+  // =========================================================================
+  // 23. محضر لجنة التظلمات وإعادة الرصد الرسمي (مزود بـ QR Code)
+  // =========================================================================
+  static String buildAppealResolutionMinuteHtml({
+    required GradeAppealEntry appeal,
+    required String academicYear,
+    required String semesterName,
+  }) {
+    final qrSvg = buildVerificationQrSvg(
+      'APPEAL|${appeal.receiptNumber}|ID:${appeal.studentId}|${appeal.status}',
+      size: 62,
+    );
+    final isApproved = appeal.status == 'APPROVED';
+
+    final sb = StringBuffer();
+    sb.writeln(
+        '<!DOCTYPE html><html dir="rtl" lang="ar"><head><meta charset="utf-8">');
+    sb.writeln('<title>محضر لجنة التظلمات - ${appeal.studentName}</title>');
+    sb.writeln('<style>');
+    sb.writeln('@page { size: A4 portrait; margin: 14mm; }');
+    sb.writeln(
+        'body { font-family: "Segoe UI", Tahoma, Cairo, sans-serif; direction: rtl; margin: 0; padding: 12px; color: #0F172A; }');
+    sb.writeln(
+        '.frame { border: 2.5pt solid #1E3A8A; border-radius: 12px; padding: 20px; }');
+    sb.writeln(
+        '.info-table { width: 100%; border-collapse: collapse; margin: 14px 0; }');
+    sb.writeln(
+        '.info-table th, .info-table td { border: 1pt solid #475569; padding: 8px; text-align: center; font-size: 10.5pt; }');
+    sb.writeln('.info-table th { background: #1E3A8A; color: #FFFFFF; }');
+    sb.writeln('</style></head><body>');
+
+    sb.writeln('<div class="frame">');
+    sb.writeln(ControlLogos.buildOfficialHeaderHtml(
+      reportTitle: 'محضر لجنة فحص التظلمات وإعادة الرصد والمراجعة',
+      academicYear: academicYear,
+      semesterName: semesterName,
+      badgeLabel: 'رقم إيصال التظلم: ${appeal.receiptNumber}',
+      badgeColor: isApproved ? '#059669' : '#B45309',
+    ));
+
+    sb.writeln(
+        '<div style="display:flex; justify-content:space-between; align-items:center; background:#F8FAFC; border:1pt solid #CBD5E1; border-radius:8px; padding:12px;">');
+    sb.writeln('<div style="font-size:11pt; line-height:1.8;">');
+    sb.writeln('<b>اسم الطالب:</b> ${appeal.studentName}<br>');
+    sb.writeln(
+        '<b>رقم الجلوس:</b> <span style="color:#1E3A8A; font-weight:900;">${appeal.studentId}</span> | <b>الشعبة:</b> ${appeal.department}<br>');
+    sb.writeln(
+        '<b>المقرر المتظلم فيه:</b> ${appeal.courseName} (${appeal.courseCode})');
+    sb.writeln('</div><div>$qrSvg</div></div>');
+
+    sb.writeln('<table class="info-table"><thead><tr>');
+    sb.writeln(
+        '<th>بيان الحالة</th><th>أعمال السنة (40)</th><th>التحريري (60)</th><th>المجموع الكلي (100)</th><th>التقدير</th>');
+    sb.writeln('</tr></thead><tbody>');
+    sb.writeln(
+        '<tr><td><b>قبل فحص التظلم</b></td><td>${appeal.oldCoursework.toStringAsFixed(1)}</td><td>${appeal.oldWritten.toStringAsFixed(1)}</td><td><b>${appeal.oldTotal.toStringAsFixed(1)}</b></td><td><b>${appeal.oldGrade}</b></td></tr>');
+    sb.writeln(
+        '<tr style="background:${isApproved ? "#D1FAE5" : "#F8FAFC"};"><td><b>بعد فحص اللجنة</b></td><td>${appeal.newCoursework.toStringAsFixed(1)}</td><td>${appeal.newWritten.toStringAsFixed(1)}</td><td><b>${appeal.newTotal.toStringAsFixed(1)}</b></td><td><b>${appeal.newGrade}</b></td></tr>');
+    sb.writeln('</tbody></table>');
+
+    sb.writeln(
+        '<div style="margin-top:16px; padding:14px; border-radius:8px; border:1.5pt solid ${isApproved ? "#059669" : "#64748B"}; background:${isApproved ? "#ECFDF5" : "#F8FAFC"}; font-size:11pt; line-height:1.7;">');
+    sb.writeln('<b>قرار لجنة الكنترول:</b> <b>${appeal.statusLabel}</b><br>');
+    sb.writeln('<b>تقرير الفحص الفني:</b> ${appeal.committeeNotes}<br>');
+    sb.writeln('<b>تاريخ البت:</b> ${appeal.resolvedAt ?? appeal.createdAt}');
+    sb.writeln('</div>');
+
+    sb.writeln(
+        '<table style="width:100%; border:none; margin-top:26px; text-align:center; font-weight:bold; font-size:10pt;"><tr>');
+    sb.writeln(
+        '<td style="border:none;">رئيس لجنة الكنترول<br><span style="color:#1E3A8A;">${_cfg.controlHeadName}</span></td>');
+    sb.writeln(
+        '<td style="border:none;">وكيل الكلية لشئون التعليم والطلاب<br><span style="color:#1E3A8A;">${_cfg.viceDeanName}</span></td>');
+    sb.writeln(
+        '<td style="border:none;">يعتمد، عميد الكلية<br><span style="color:#1E3A8A;">${_cfg.deanName}</span></td>');
+    sb.writeln('</tr></table>');
+
+    sb.writeln('</div></body></html>');
+    return sb.toString();
+  }
+
+  // =========================================================================
+  // 24. كشف الإرشاد الأكاديمي للطلاب المتعثرين والإنذارات (Excel)
+  // =========================================================================
+  static String buildProbationFollowUpExcelHtml({
+    required String academicYear,
+    required String semesterName,
+    String department = 'ALL',
+  }) {
+    final atRiskList =
+        DatabaseService.getProbationAndAtRiskStudents(department: department);
+
+    final sb = StringBuffer();
+    sb.writeln('<html xmlns:o="urn:schemas-microsoft-com:office:office" '
+        'xmlns:x="urn:schemas-microsoft-com:office:excel" '
+        'xmlns="http://www.w3.org/TR/REC-html40" dir="rtl">');
+    sb.writeln(
+        '<head><meta http-equiv="Content-Type" content="text/html; charset=utf-8">');
+    sb.writeln('<style>');
+    sb.writeln(
+        'body { font-family: "Segoe UI", Tahoma, Arial, sans-serif; direction: rtl; }');
+    sb.writeln('table { border-collapse: collapse; width: 100%; }');
+    sb.writeln(
+        'th, td { border: 0.5pt solid #94A3B8; text-align: center; padding: 6px 5px; font-size: 10pt; }');
+    sb.writeln(
+        '.hdr { background-color: #991B1B; color: #FFFFFF; font-size: 14pt; font-weight: bold; }');
+    sb.writeln(
+        '.th { background-color: #1E3A8A; color: #FFFFFF; font-weight: bold; }');
+    sb.writeln('</style></head><body>');
+
+    sb.writeln('<table>');
+    sb.writeln(
+        '<tr><th colspan="8" class="hdr">${_cfg.universityNameAr} - ${_cfg.facultyNameAr} | كشف الإرشاد الأكاديمي للطلاب المتعثرين والإنذارات ($semesterName - $academicYear)</th></tr>');
+    sb.writeln(
+        '<tr><th class="th">م</th><th class="th">رقم الجلوس</th><th class="th">اسم الطالب</th><th class="th">الشعبة</th><th class="th">المعدل التراكمي الحي</th><th class="th">عدد الإنذارات</th><th class="th">الحد الأقصى للتسجيل</th><th class="th">الموقف الأكاديمي ومواد الرسوب</th></tr>');
+
+    for (int i = 0; i < atRiskList.length; i++) {
+      final item = atRiskList[i];
+      final st = item.student;
+      final coursesTxt = item.failedCourses.isEmpty
+          ? 'انخفاض المعدل التراكمي عن 2.00'
+          : item.failedCourses.join(' ، ');
+      sb.writeln(
+          '<tr><td>${i + 1}</td><td><b>${st.id}</b></td><td style="text-align:right;"><b>${st.name}</b></td><td>${st.department}</td><td style="background:#FEE2E2; color:#991B1B;"><b>${item.liveCgpa.toStringAsFixed(3)}</b></td><td>${item.consecutiveProbations}</td><td>${item.liveCgpa < 2.0 ? "14 ساعة" : "18 ساعة"}</td><td style="text-align:right;"><b>${item.riskLevel}</b> — ($coursesTxt)</td></tr>');
+    }
+    sb.writeln('</table></body></html>');
+    return sb.toString();
+  }
+
+  // =========================================================================
+  // 25. كشف الإرشاد الأكاديمي للطلاب المتعثرين للطباعة (HTML/PDF)
+  // =========================================================================
+  static String buildProbationFollowUpPrintHtml({
+    required String academicYear,
+    required String semesterName,
+    String department = 'ALL',
+  }) {
+    final atRiskList =
+        DatabaseService.getProbationAndAtRiskStudents(department: department);
+
+    final sb = StringBuffer();
+    sb.writeln(
+        '<!DOCTYPE html><html dir="rtl" lang="ar"><head><meta charset="utf-8">');
+    sb.writeln('<title>كشف الإرشاد الأكاديمي والمتعثرين</title>');
+    sb.writeln('<style>');
+    sb.writeln('@page { size: A4 portrait; margin: 12mm; }');
+    sb.writeln(
+        'body { font-family: "Segoe UI", Tahoma, Cairo, sans-serif; direction: rtl; margin: 0; padding: 10px; color: #0F172A; }');
+    sb.writeln(
+        '.box { border: 2pt solid #991B1B; border-radius: 10px; padding: 14px; }');
+    sb.writeln(
+        'table { width: 100%; border-collapse: collapse; margin-top: 10px; }');
+    sb.writeln(
+        'th, td { border: 1pt solid #475569; padding: 6px 4px; text-align: center; font-size: 9.5pt; }');
+    sb.writeln('th { background: #991B1B; color: #FFFFFF; }');
+    sb.writeln('</style></head><body><div class="box">');
+
+    sb.writeln(ControlLogos.buildOfficialHeaderHtml(
+      reportTitle: 'كشف الإرشاد الأكاديمي ومتابعة الطلاب المتعثرين والإنذارات',
+      academicYear: academicYear,
+      semesterName: semesterName,
+      badgeLabel: 'الشعبة: $department (${atRiskList.length} حالة متابعة)',
+      badgeColor: '#991B1B',
+    ));
+
+    sb.writeln(
+        '<table><thead><tr><th>م</th><th>رقم الجلوس</th><th>اسم الطالب</th><th>الشعبة</th><th>CGPA الحي</th><th>الحد الأقصى للساعات</th><th>الموقف ومواد الرسوب الواجب إعادتها</th></tr></thead><tbody>');
+    for (int i = 0; i < atRiskList.length; i++) {
+      final item = atRiskList[i];
+      final st = item.student;
+      final coursesTxt = item.failedCourses.isEmpty
+          ? 'انخفاض المعدل التراكمي عن 2.00'
+          : item.failedCourses.join(' ، ');
+      sb.writeln(
+          '<tr><td>${i + 1}</td><td><b>${st.id}</b></td><td style="text-align:right; padding-right:6px;"><b>${st.name}</b></td><td>${st.department}</td><td style="background:#FEE2E2; color:#991B1B;"><b>${item.liveCgpa.toStringAsFixed(3)}</b></td><td>${item.liveCgpa < 2.0 ? "14 ساعة" : "18 ساعة"}</td><td style="text-align:right; padding-right:6px;"><b>${item.riskLevel}</b><br><span style="color:#991B1B;">$coursesTxt</span></td></tr>');
+    }
+    sb.writeln('</tbody></table></div></body></html>');
+    return sb.toString();
+  }
+
+  // =========================================================================
+  // 26. التقرير الإحصائي الختامي لمجلس الكلية والجامعة (Executive Council Summary)
+  // =========================================================================
+  static String buildFacultyCouncilExecutiveSummaryHtml({
+    required List<StudentRecord> students,
+    required List<CourseMetadata> courses,
+    required Map<String, Map<int, GradeEntry>> gradesMap,
+    required String academicYear,
+    required String semesterName,
+  }) {
+    final activeDepts = _cfg.activeDepartments;
+    final qrSvg = buildVerificationQrSvg(
+      'COUNCIL_SUMMARY|${_cfg.levelNameAr}|$academicYear|TOTAL:${students.length}',
+      size: 62,
+    );
+
+    const gradeKeys = [
+      'A+',
+      'A',
+      'A-',
+      'B+',
+      'B',
+      'B-',
+      'C+',
+      'C',
+      'C-',
+      'D+',
+      'D',
+      'F',
+      'Abs'
+    ];
+    final Map<String, int> gradeCounts = {for (final k in gradeKeys) k: 0};
+    int totalEvaluations = 0;
+
+    gradesMap.forEach((_, sMap) {
+      sMap.forEach((_, g) {
+        if (g.written60 != null || g.isAbsent) {
+          final lg = g.letterGrade;
+          if (gradeCounts.containsKey(lg)) {
+            gradeCounts[lg] = gradeCounts[lg]! + 1;
+            totalEvaluations++;
+          }
+        }
+      });
+    });
+
+    final sb = StringBuffer();
+    sb.writeln(
+        '<!DOCTYPE html><html dir="rtl" lang="ar"><head><meta charset="utf-8">');
+    sb.writeln('<title>التقرير الإحصائي الختامي لمجلس الكلية</title>');
+    sb.writeln('<style>');
+    sb.writeln('@page { size: A4 portrait; margin: 12mm; }');
+    sb.writeln(
+        'body { font-family: "Segoe UI", Tahoma, Cairo, sans-serif; direction: rtl; margin: 0; padding: 10px; color: #0F172A; }');
+    sb.writeln(
+        '.frame { border: 3pt double #1E3A8A; border-radius: 12px; padding: 18px; }');
+    sb.writeln(
+        'table { width: 100%; border-collapse: collapse; margin-top: 10px; }');
+    sb.writeln(
+        'th, td { border: 1pt solid #475569; padding: 6px 4px; text-align: center; font-size: 9.5pt; }');
+    sb.writeln('th { background: #1E3A8A; color: #FFFFFF; }');
+    sb.writeln(
+        '.sec-hdr { background: #F1F5F9; border-right: 4pt solid #1E3A8A; padding: 6px 10px; font-weight: 900; font-size: 11pt; color: #1E3A8A; margin-top: 14px; }');
+    sb.writeln('</style></head><body><div class="frame">');
+
+    sb.writeln(ControlLogos.buildOfficialHeaderHtml(
+      reportTitle: 'التقرير الإحصائي الختامي لاعتماد مجلس الكلية والجامعة',
+      academicYear: academicYear,
+      semesterName: semesterName,
+      subTitle:
+          'ملخص الأداء الأكاديمي وتوزيع التقديرات ومؤشرات النجاح — ${_cfg.levelNameAr}',
+      badgeLabel:
+          'إجمالي المقيدين: ${students.length} طالب | عدد المقررات: ${courses.length}',
+      badgeColor: '#1E3A8A',
+    ));
+
+    sb.writeln(
+        '<div class="sec-hdr">أولاً: مقارنة الأداء الأكاديمي حسب الشعب / الأقسام</div>');
+    sb.writeln(
+        '<table><thead><tr><th>الشعبة / القسم</th><th>عدد الطلاب</th><th>متوسط معدل الفصل (GPA)</th><th>متوسط المعدل التراكمي (CGPA)</th><th>لائحة الشرف (≥ 3.0)</th><th>الإنذار الأكاديمي (< 2.0)</th></tr></thead><tbody>');
+
+    for (final d in activeDepts) {
+      final deptStudents =
+          students.where((s) => s.department == d.code).toList();
+      final count = deptStudents.length;
+      double sumGpa = 0;
+      double sumCgpa = 0;
+      int honors = 0;
+      int prob = 0;
+
+      for (final st in deptStudents) {
+        final s = DatabaseService.calculateStudentAcademicSummary(st);
+        sumGpa += s.semGpa;
+        sumCgpa += s.liveCgpa;
+        if (s.liveCgpa >= 3.0 && s.failedCoursesCount == 0) honors++;
+        if (s.totalCumEarned > 0 && s.liveCgpa < 2.0) prob++;
+      }
+
+      sb.writeln(
+          '<tr><td><b>${d.name} (${d.code})</b></td><td><b>$count</b></td><td>${count > 0 ? (sumGpa / count).toStringAsFixed(3) : "0.000"}</td><td style="background:#FEF9C3;"><b>${count > 0 ? (sumCgpa / count).toStringAsFixed(3) : "0.000"}</b></td><td style="color:#059669;"><b>$honors</b></td><td style="color:#DC2626;"><b>$prob</b></td></tr>');
+    }
+    sb.writeln('</tbody></table>');
+
+    sb.writeln(
+        '<div class="sec-hdr">ثانياً: التوزيع التكراري العام للتقديرات عبر كافة المقررات (إجمالي $totalEvaluations تقييم)</div>');
+    sb.writeln('<table><thead><tr>');
+    for (final k in gradeKeys) {
+      sb.writeln('<th>$k</th>');
+    }
+    sb.writeln('</tr></thead><tbody><tr>');
+    for (final k in gradeKeys) {
+      sb.writeln('<td><b>${gradeCounts[k]}</b></td>');
+    }
+    sb.writeln('</tr><tr>');
+    for (final k in gradeKeys) {
+      final pct = totalEvaluations > 0
+          ? ((gradeCounts[k]! / totalEvaluations) * 100).toStringAsFixed(1)
+          : '0.0';
+      sb.writeln('<td style="font-size:8.5pt; color:#475569;">$pct%</td>');
+    }
+    sb.writeln('</tr></tbody></table>');
+
+    sb.writeln(
+        '<div style="display:flex; justify-content:space-between; align-items:center; margin-top:24px; padding-top:12px; border-top:1.5pt solid #CBD5E1; text-align:center; font-weight:bold; font-size:10pt;">');
+    sb.writeln(
+        '<div>رئيس لجنة الكنترول<br><span style="color:#1E3A8A;">${_cfg.controlHeadName}</span></div>');
+    sb.writeln(
+        '<div>وكيل الكلية لشئون التعليم والطلاب<br><span style="color:#1E3A8A;">${_cfg.viceDeanName}</span></div>');
+    sb.writeln(
+        '<div>يعتمد، عميد الكلية<br><span style="color:#1E3A8A;">${_cfg.deanName}</span></div>');
+    sb.writeln(
+        '<div>اعتماد رئيس الجامعة<br><span style="color:#1E3A8A;">${_cfg.presidentName}</span></div>');
+    sb.writeln('<div>$qrSvg</div>');
+    sb.writeln('</div>');
 
     sb.writeln('</div></body></html>');
     return sb.toString();

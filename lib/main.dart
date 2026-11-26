@@ -85,7 +85,7 @@ class _ArishControlDesktopAppState extends State<ArishControlDesktopApp> {
 }
 
 // =============================================================================
-// 0. شاشة تسجيل الدخول وإدارة الكنترولات المستقلة (Executive Control Login Gate)
+// 0. شاشة تسجيل الدخول وبوابة استعلام الطلاب السحابية (RBAC Login + Student Portal)
 // =============================================================================
 class ControlLoginScreen extends StatefulWidget {
   final bool isDark;
@@ -106,6 +106,7 @@ class ControlLoginScreen extends StatefulWidget {
 class _ControlLoginScreenState extends State<ControlLoginScreen> {
   late List<ControlProfile> _profiles;
   late String _selectedProfileId;
+  ControlRole _selectedRole = ControlRole.head;
   final _userCtrl = TextEditingController();
   final _pinCtrl = TextEditingController();
   bool _obscurePin = true;
@@ -127,8 +128,27 @@ class _ControlLoginScreenState extends State<ControlLoginScreen> {
       if (mounted) {
         setState(() {
           _profiles = DatabaseService.getControlProfiles();
+          if (!_profiles.any((p) => p.id == _selectedProfileId) &&
+              _profiles.isNotEmpty) {
+            _selectedProfileId = _profiles.first.id;
+            _applyRoleDefaultUser(_profiles.first, _selectedRole);
+          }
         });
       }
+    }
+  }
+
+  void _applyRoleDefaultUser(ControlProfile prof, ControlRole role) {
+    switch (role) {
+      case ControlRole.head:
+        _userCtrl.text = prof.username;
+        break;
+      case ControlRole.operator:
+        _userCtrl.text = prof.operatorUsername;
+        break;
+      case ControlRole.auditor:
+        _userCtrl.text = prof.auditorUsername;
+        break;
     }
   }
 
@@ -137,7 +157,7 @@ class _ControlLoginScreenState extends State<ControlLoginScreen> {
     final found = _profiles.firstWhere((p) => p.id == profileId);
     setState(() {
       _selectedProfileId = profileId;
-      _userCtrl.text = found.username;
+      _applyRoleDefaultUser(found, _selectedRole);
       _pinCtrl.clear();
       _errorMsg = null;
     });
@@ -153,6 +173,7 @@ class _ControlLoginScreenState extends State<ControlLoginScreen> {
       profileId: _selectedProfileId,
       username: _userCtrl.text.trim(),
       pin: _pinCtrl.text.trim(),
+      role: _selectedRole,
     );
 
     if (!mounted) return;
@@ -163,9 +184,324 @@ class _ControlLoginScreenState extends State<ControlLoginScreen> {
     } else {
       setState(() {
         _errorMsg =
-            '❌ اسم المستخدم أو الرمز السري غير صحيح! (الرمز الافتراضي: 2026)';
+            '❌ اسم المستخدم أو الرمز السري غير صحيح للدور المختار! (رئيس الكنترول: 2026 | عضو الرصد: 1111 | المراجع: 0000)';
       });
     }
+  }
+
+  /// بوابة استعلام الطلاب والتحقق من الشهادات (مربوطة بـ Supabase published_results)
+  void _openStudentResultPortalDialog() {
+    final seatCtrl = TextEditingController();
+    String selectedProfId = _selectedProfileId;
+    bool searching = false;
+    Map<String, dynamic>? resultData;
+    String? infoMessage;
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setModalState) {
+          Future<void> doSearch() async {
+            final sid = int.tryParse(seatCtrl.text.trim());
+            if (sid == null) {
+              setModalState(() {
+                resultData = null;
+                infoMessage = 'يرجى إدخال رقم جلوس صحيح مكون من أرقام.';
+              });
+              return;
+            }
+            setModalState(() {
+              searching = true;
+              infoMessage = null;
+            });
+            final res = await SupabaseService.fetchPublishedStudentResult(
+              studentId: sid,
+              profileId: selectedProfId,
+            );
+            setModalState(() {
+              searching = false;
+              resultData = res.data;
+              infoMessage = res.found ? null : res.message;
+            });
+          }
+
+          final coursesList = (resultData?['courses_summary'] as List?) ?? [];
+
+          return AlertDialog(
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+            title: Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: PremiumColors.isTeal.withOpacity(0.16),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Icon(Icons.school_rounded,
+                      color: PremiumColors.isTeal, size: 26),
+                ),
+                const SizedBox(width: 10),
+                const Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'بوابة استعلام الطلاب عن النتائج المعتمدة',
+                        style: TextStyle(
+                            fontWeight: FontWeight.bold, fontSize: 15.5),
+                      ),
+                      Text(
+                        'استعلام مباشر برقم الجلوس عبر السحابة (Supabase Public Results)',
+                        style: TextStyle(fontSize: 11, color: Colors.grey),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            content: SizedBox(
+              width: 620,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          flex: 3,
+                          child: DropdownButtonFormField<String>(
+                            isExpanded: true,
+                            value: selectedProfId,
+                            decoration: const InputDecoration(
+                                labelText: 'الفرقة الدراسية'),
+                            items: _profiles
+                                .map((p) => DropdownMenuItem(
+                                      value: p.id,
+                                      child: Text(
+                                        p.levelName,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(fontSize: 12.5),
+                                      ),
+                                    ))
+                                .toList(),
+                            onChanged: (v) {
+                              if (v != null) {
+                                setModalState(() => selectedProfId = v);
+                              }
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          flex: 3,
+                          child: TextFormField(
+                            controller: seatCtrl,
+                            keyboardType: TextInputType.number,
+                            onFieldSubmitted: (_) => doSearch(),
+                            decoration: const InputDecoration(
+                              labelText: 'رقم الجلوس',
+                              hintText: 'مثال: 2002',
+                              prefixIcon: Icon(Icons.badge_rounded),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        FilledButton.icon(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: PremiumColors.isTeal,
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 16, vertical: 15),
+                          ),
+                          onPressed: searching ? null : doSearch,
+                          icon: searching
+                              ? const SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(
+                                      strokeWidth: 2, color: Colors.white))
+                              : const Icon(Icons.search_rounded, size: 18),
+                          label: const Text('استعلام'),
+                        ),
+                      ],
+                    ),
+                    if (infoMessage != null) ...[
+                      const SizedBox(height: 14),
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: Colors.amber.withOpacity(0.12),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: Colors.amber.shade700),
+                        ),
+                        child: Text(
+                          infoMessage!,
+                          style: const TextStyle(
+                              fontWeight: FontWeight.bold, fontSize: 12.5),
+                        ),
+                      ),
+                    ],
+                    if (resultData != null) ...[
+                      const SizedBox(height: 16),
+                      Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: PremiumColors.royalNavy.withOpacity(0.1),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                              color: PremiumColors.csBlue, width: 1.4),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        resultData!['student_name']
+                                                ?.toString() ??
+                                            '',
+                                        style: const TextStyle(
+                                            fontSize: 15.5,
+                                            fontWeight: FontWeight.w900),
+                                      ),
+                                      const SizedBox(height: 3),
+                                      Text(
+                                        'رقم الجلوس: ${resultData!['student_id']} | الشعبة: ${resultData!['department']} | ${resultData!['level_name']}',
+                                        style: const TextStyle(
+                                            fontSize: 12, color: Colors.grey),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 10, vertical: 6),
+                                  decoration: BoxDecoration(
+                                    color: PremiumColors.successEmerald
+                                        .withOpacity(0.16),
+                                    borderRadius: BorderRadius.circular(8),
+                                    border: Border.all(
+                                        color: PremiumColors.successEmerald),
+                                  ),
+                                  child: Text(
+                                    resultData!['standing']?.toString() ?? '',
+                                    style: const TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 11.5,
+                                        color: PremiumColors.successEmerald),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const Divider(height: 18),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: _buildPortalMetric(
+                                    'معدل الفصل (GPA)',
+                                    (resultData!['sem_gpa'] as num?)
+                                            ?.toStringAsFixed(3) ??
+                                        '0.000',
+                                    PremiumColors.csBlue,
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: _buildPortalMetric(
+                                    'المعدل التراكمي (CGPA)',
+                                    (resultData!['cgpa'] as num?)
+                                            ?.toStringAsFixed(3) ??
+                                        '0.000',
+                                    PremiumColors.goldBright,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 12),
+                            const Text('تقديرات المقررات:',
+                                style: TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 12.5)),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: [
+                                for (final c in coursesList)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 10, vertical: 6),
+                                    decoration: BoxDecoration(
+                                      color: (c['grade'] == 'F' ||
+                                              c['grade'] == 'Abs')
+                                          ? PremiumColors.dangerRuby
+                                              .withOpacity(0.14)
+                                          : PremiumColors.successEmerald
+                                              .withOpacity(0.14),
+                                      borderRadius: BorderRadius.circular(8),
+                                      border: Border.all(
+                                        color: (c['grade'] == 'F' ||
+                                                c['grade'] == 'Abs')
+                                            ? PremiumColors.dangerRuby
+                                            : PremiumColors.successEmerald,
+                                      ),
+                                    ),
+                                    child: Text(
+                                      '${c['name']} (${c['code']}): ${c['grade']}',
+                                      style: const TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 12),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('إغلاق'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildPortalMetric(String label, String value, Color color) {
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: color.withOpacity(0.12),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: color.withOpacity(0.45)),
+      ),
+      child: Column(
+        children: [
+          Text(label,
+              style: const TextStyle(fontSize: 11, color: Colors.grey)),
+          const SizedBox(height: 4),
+          Text(value,
+              style: TextStyle(
+                  fontSize: 16, fontWeight: FontWeight.w900, color: color)),
+        ],
+      ),
+    );
   }
 
   void _openCreateNewControlDialog() {
@@ -212,8 +548,8 @@ class _ControlLoginScreenState extends State<ControlLoginScreen> {
                   const SizedBox(height: 14),
                   DropdownButtonFormField<int>(
                     value: levelNum,
-                    decoration:
-                        const InputDecoration(labelText: 'اختر الفرقة / المستوى الدراسي'),
+                    decoration: const InputDecoration(
+                        labelText: 'اختر الفرقة / المستوى الدراسي'),
                     items: levelPresets
                         .map((item) => DropdownMenuItem(
                               value: item.$1,
@@ -266,16 +602,16 @@ class _ControlLoginScreenState extends State<ControlLoginScreen> {
                       Expanded(
                         child: TextFormField(
                           controller: userCtrl,
-                          decoration:
-                              const InputDecoration(labelText: 'اسم المستخدم للدخول'),
+                          decoration: const InputDecoration(
+                              labelText: 'اسم المستخدم للدخول'),
                         ),
                       ),
                       const SizedBox(width: 10),
                       Expanded(
                         child: TextFormField(
                           controller: pinCtrl,
-                          decoration:
-                              const InputDecoration(labelText: 'كلمة المرور / الرمز السري'),
+                          decoration: const InputDecoration(
+                              labelText: 'كلمة المرور / الرمز السري'),
                         ),
                       ),
                     ],
@@ -410,9 +746,8 @@ class _ControlLoginScreenState extends State<ControlLoginScreen> {
                   width: 500,
                   padding: const EdgeInsets.all(28),
                   decoration: BoxDecoration(
-                    color: widget.isDark
-                        ? PremiumColors.darkCard
-                        : Colors.white,
+                    color:
+                        widget.isDark ? PremiumColors.darkCard : Colors.white,
                     borderRadius: BorderRadius.circular(24),
                     border: Border.all(
                       color: PremiumColors.goldBright.withOpacity(0.45),
@@ -493,7 +828,9 @@ class _ControlLoginScreenState extends State<ControlLoginScreen> {
                       ),
                       const SizedBox(height: 6),
                       DropdownButtonFormField<String>(
-                        value: _selectedProfileId,
+                        value: _profiles.any((p) => p.id == _selectedProfileId)
+                            ? _selectedProfileId
+                            : _profiles.first.id,
                         decoration: const InputDecoration(
                           prefixIcon: Icon(Icons.account_tree_rounded,
                               color: PremiumColors.goldBright),
@@ -510,6 +847,36 @@ class _ControlLoginScreenState extends State<ControlLoginScreen> {
                                 ))
                             .toList(),
                         onChanged: _onSelectProfile,
+                      ),
+                      const SizedBox(height: 12),
+                      DropdownButtonFormField<ControlRole>(
+                        value: _selectedRole,
+                        decoration: const InputDecoration(
+                          labelText: 'الدور الوظيفي ومستوى الصلاحيات (RBAC)',
+                          prefixIcon: Icon(Icons.verified_user_rounded,
+                              color: PremiumColors.isTeal),
+                        ),
+                        items: ControlRole.values
+                            .map((r) => DropdownMenuItem(
+                                  value: r,
+                                  child: Text(
+                                    r.arabicTitle,
+                                    style: const TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 12.5),
+                                  ),
+                                ))
+                            .toList(),
+                        onChanged: (r) {
+                          if (r != null) {
+                            setState(() {
+                              _selectedRole = r;
+                              _applyRoleDefaultUser(selectedProfile, r);
+                              _pinCtrl.clear();
+                              _errorMsg = null;
+                            });
+                          }
+                        },
                       ),
                       const SizedBox(height: 14),
                       TextFormField(
@@ -573,11 +940,31 @@ class _ControlLoginScreenState extends State<ControlLoginScreen> {
                         ),
                       ),
                       const SizedBox(height: 10),
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: PremiumColors.isTeal,
+                          side: const BorderSide(
+                              color: PremiumColors.isTeal, width: 1.3),
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                        ),
+                        onPressed: _openStudentResultPortalDialog,
+                        icon: const Icon(Icons.school_rounded, size: 19),
+                        label: const Text(
+                          'بوابة استعلام الطلاب عن النتائج المعتمدة (رقم الجلوس)',
+                          style: TextStyle(
+                              fontSize: 12.5, fontWeight: FontWeight.bold),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
                       Center(
                         child: Text(
-                          'تلميح الدخول السريع: المستخدم (${selectedProfile.username}) | الرمز الافتراضي (2026)',
-                          style: const TextStyle(
-                              fontSize: 11, color: Colors.grey),
+                          _selectedRole == ControlRole.head
+                              ? 'رئيس الكنترول: (${selectedProfile.username}) | الرمز: (2026)'
+                              : (_selectedRole == ControlRole.operator
+                                  ? 'عضو الرصد: (${selectedProfile.operatorUsername}) | الرمز: (1111)'
+                                  : 'المراجع / العميد: (${selectedProfile.auditorUsername}) | الرمز: (0000)'),
+                          style:
+                              const TextStyle(fontSize: 11, color: Colors.grey),
                         ),
                       ),
                     ],
@@ -634,7 +1021,6 @@ class _ControlMainShellState extends State<ControlMainShell> {
     super.initState();
     _refreshDataFromDatabase();
 
-    // الاستماع الفوري لأي تعديل يتم على جهاز آخر عبر Supabase Realtime
     SupabaseService.setOnRemoteDataUpdatedCallback(() {
       if (!mounted) return;
       setState(() {
@@ -1380,7 +1766,9 @@ class _ControlMainShellState extends State<ControlMainShell> {
   Widget _buildTopExecutiveBar() {
     final activeDepts = _settings.activeDepartments;
     final mercyCount = DatabaseService.activeMercyGrantsCount;
+    final appealsCount = DatabaseService.getAppeals().length;
     final isSupaConnected = SupabaseService.isConnected;
+    final role = DatabaseService.activeRole;
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -1432,8 +1820,9 @@ class _ControlMainShellState extends State<ControlMainShell> {
                             size: 20,
                             color: PremiumColors.csBlue,
                           ),
-                          tooltip:
-                              _isSidebarCollapsed ? 'توسيع القائمة' : 'طي القائمة',
+                          tooltip: _isSidebarCollapsed
+                              ? 'توسيع القائمة'
+                              : 'طي القائمة',
                           onPressed: () => setState(
                               () => _isSidebarCollapsed = !_isSidebarCollapsed),
                         ),
@@ -1480,7 +1869,48 @@ class _ControlMainShellState extends State<ControlMainShell> {
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      // زر المزامنة السحابية الحية وتعدد الأجهزة (Supabase Realtime)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 7),
+                        decoration: BoxDecoration(
+                          color: role == ControlRole.head
+                              ? PremiumColors.goldBright.withOpacity(0.16)
+                              : (role == ControlRole.operator
+                                  ? PremiumColors.csBlue.withOpacity(0.16)
+                                  : Colors.blueGrey.withOpacity(0.18)),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: role == ControlRole.head
+                                ? PremiumColors.goldBright
+                                : (role == ControlRole.operator
+                                    ? PremiumColors.csBlue
+                                    : Colors.blueGrey),
+                          ),
+                        ),
+                        child: Text(
+                          role.shortBadge,
+                          style: const TextStyle(
+                              fontSize: 11.5, fontWeight: FontWeight.w900),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      FilledButton.icon(
+                        onPressed: _openAppealsManagerDialog,
+                        icon: const Icon(Icons.gavel_rounded, size: 16),
+                        label: Text(
+                          appealsCount > 0
+                              ? 'التظلمات ($appealsCount)'
+                              : 'وحدة التظلمات',
+                          style: const TextStyle(
+                              fontSize: 12, fontWeight: FontWeight.bold),
+                        ),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: const Color(0xFFB45309),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 9),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
                       FilledButton.icon(
                         onPressed: _showSupabaseSyncDialog,
                         icon: Icon(
@@ -1508,10 +1938,9 @@ class _ControlMainShellState extends State<ControlMainShell> {
                         ),
                       ),
                       const SizedBox(width: 8),
-
-                      // زر محرك قواعد الرأفة والرفع التلقائي الذكي
                       FilledButton.icon(
-                        onPressed: _openMercyEngineDialog,
+                        onPressed:
+                            role.canApplyMercy ? _openMercyEngineDialog : null,
                         icon: const Icon(Icons.auto_fix_high_rounded, size: 16),
                         label: Text(
                           mercyCount > 0
@@ -1527,7 +1956,6 @@ class _ControlMainShellState extends State<ControlMainShell> {
                         ),
                       ),
                       const SizedBox(width: 8),
-
                       OutlinedButton.icon(
                         onPressed: _openAuditTrailDialog,
                         icon: const Icon(Icons.security_update_good_rounded,
@@ -1554,7 +1982,9 @@ class _ControlMainShellState extends State<ControlMainShell> {
                       const SizedBox(width: 8),
                       if (DatabaseService.isResultLocked)
                         FilledButton.icon(
-                          onPressed: _openUnlockResultDialog,
+                          onPressed: role.canLockOrUnlock
+                              ? _openUnlockResultDialog
+                              : null,
                           icon: const Icon(Icons.lock_rounded,
                               size: 16, color: Colors.white),
                           label: const Text(
@@ -1570,7 +2000,9 @@ class _ControlMainShellState extends State<ControlMainShell> {
                         )
                       else
                         FilledButton.icon(
-                          onPressed: _openLockResultDialog,
+                          onPressed: role.canLockOrUnlock
+                              ? _openLockResultDialog
+                              : null,
                           icon: const Icon(Icons.lock_outline_rounded,
                               size: 16, color: Colors.white),
                           label: const Text(
@@ -1741,13 +2173,12 @@ class _ControlMainShellState extends State<ControlMainShell> {
               ],
             ),
             content: SizedBox(
-              width: 650,
+              width: 660,
               child: SingleChildScrollView(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // بطاقة الحالة الحالية
                     Container(
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
@@ -1813,14 +2244,14 @@ class _ControlMainShellState extends State<ControlMainShell> {
                                 });
                                 setState(() {});
                               },
-                              icon: const Icon(Icons.link_off_rounded, size: 16),
+                              icon:
+                                  const Icon(Icons.link_off_rounded, size: 16),
                               label: const Text('فصل الربط'),
                             ),
                         ],
                       ),
                     ),
                     const SizedBox(height: 14),
-
                     if (feedbackMsg != null) ...[
                       Container(
                         padding: const EdgeInsets.all(10),
@@ -1849,7 +2280,6 @@ class _ControlMainShellState extends State<ControlMainShell> {
                         ),
                       ),
                     ],
-
                     const Text(
                       'بيانات الاتصال بمشروع Supabase (من Project Settings ➔ API):',
                       style: TextStyle(
@@ -1870,7 +2300,7 @@ class _ControlMainShellState extends State<ControlMainShell> {
                       obscureText: obscureKey,
                       decoration: InputDecoration(
                         labelText: 'Anon Public Key (API Key)',
-                        hintText: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...',
+                        hintText: 'sb_publishable_... أو eyJhbGciOi...',
                         prefixIcon: const Icon(Icons.vpn_key_rounded),
                         suffixIcon: IconButton(
                           icon: Icon(obscureKey
@@ -1882,8 +2312,9 @@ class _ControlMainShellState extends State<ControlMainShell> {
                       ),
                     ),
                     const SizedBox(height: 12),
-
-                    Row(
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
                       children: [
                         FilledButton.icon(
                           style: FilledButton.styleFrom(
@@ -1927,7 +2358,6 @@ class _ControlMainShellState extends State<ControlMainShell> {
                               ? 'جاري الاختبار والربط...'
                               : 'حفظ والاتصال بالسيرفر'),
                         ),
-                        const SizedBox(width: 10),
                         if (isConnected) ...[
                           OutlinedButton.icon(
                             onPressed: isWorking
@@ -1949,7 +2379,6 @@ class _ControlMainShellState extends State<ControlMainShell> {
                             label: const Text('رفع للسحابة الآن',
                                 style: TextStyle(fontSize: 11.5)),
                           ),
-                          const SizedBox(width: 8),
                           OutlinedButton.icon(
                             onPressed: isWorking
                                 ? null
@@ -1975,16 +2404,33 @@ class _ControlMainShellState extends State<ControlMainShell> {
                             label: const Text('سحب من السحابة',
                                 style: TextStyle(fontSize: 11.5)),
                           ),
+                          FilledButton.icon(
+                            style: FilledButton.styleFrom(
+                                backgroundColor: PremiumColors.csBlue),
+                            onPressed: isWorking
+                                ? null
+                                : () async {
+                                    setModalState(() => isWorking = true);
+                                    final pub = await SupabaseService
+                                        .publishResultsToCloud();
+                                    setModalState(() {
+                                      isWorking = false;
+                                      feedbackSuccess = pub.success;
+                                      feedbackMsg = pub.message;
+                                    });
+                                  },
+                            icon: const Icon(Icons.public_rounded, size: 16),
+                            label: const Text('نشر النتيجة للطلاب',
+                                style: TextStyle(fontSize: 11.5)),
+                          ),
                         ],
                       ],
                     ),
-
                     const Divider(height: 22),
                     SwitchListTile(
-                      dense: true,
                       contentPadding: EdgeInsets.zero,
                       value: SupabaseService.autoSyncEnabled,
-                      activeColor: const Color(0xFF059669),
+                      activeColor: const Color(0xFF047857),
                       title: const Text(
                         'مزامنة تلقائية في الخلفية عند كل تعديل أو رصد درجة',
                         style: TextStyle(
@@ -1993,14 +2439,12 @@ class _ControlMainShellState extends State<ControlMainShell> {
                       onChanged: (v) async {
                         await SupabaseService.setAutoSync(v);
                         setModalState(() {});
-                        setState(() {});
                       },
                     ),
                     SwitchListTile(
-                      dense: true,
                       contentPadding: EdgeInsets.zero,
                       value: SupabaseService.realtimeEnabled,
-                      activeColor: const Color(0xFF059669),
+                      activeColor: const Color(0xFF047857),
                       title: const Text(
                         'استقبال التحديثات الحية فوراً من الأجهزة الأخرى (Realtime Stream)',
                         style: TextStyle(
@@ -2009,11 +2453,9 @@ class _ControlMainShellState extends State<ControlMainShell> {
                       onChanged: (v) async {
                         await SupabaseService.setRealtimeEnabled(v);
                         setModalState(() {});
-                        setState(() {});
                       },
                     ),
-
-                    const Divider(height: 20),
+                    const Divider(height: 16),
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
@@ -2025,55 +2467,473 @@ class _ControlMainShellState extends State<ControlMainShell> {
                         Row(
                           children: [
                             TextButton.icon(
-                              onPressed: () {
-                                Clipboard.setData(const ClipboardData(
+                              onPressed: () async {
+                                await Clipboard.setData(const ClipboardData(
                                     text: SupabaseService.setupSqlScript));
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(
-                                    content: Text(
-                                        '📋 تم نسخ كود SQL! الصقه في SQL Editor داخل Supabase واضغط Run.'),
-                                    backgroundColor:
-                                        PremiumColors.successEmerald,
-                                  ),
-                                );
+                                setModalState(() {
+                                  feedbackSuccess = true;
+                                  feedbackMsg =
+                                      '📋 تم نسخ كود SQL بالكامل! الصقه في SQL Editor داخل Supabase واضغط Run.';
+                                });
                               },
                               icon: const Icon(Icons.copy_rounded, size: 15),
                               label: const Text('نسخ كود SQL',
-                                  style: TextStyle(
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.bold)),
+                                  style: TextStyle(fontSize: 11.5)),
                             ),
                             TextButton(
                               onPressed: () =>
                                   setModalState(() => showSqlBox = !showSqlBox),
                               child: Text(
                                 showSqlBox ? 'إخفاء الكود' : 'عرض الكود',
-                                style: const TextStyle(fontSize: 11),
+                                style: const TextStyle(fontSize: 11.5),
                               ),
                             ),
                           ],
                         ),
                       ],
                     ),
-                    if (showSqlBox)
+                    if (showSqlBox) ...[
+                      const SizedBox(height: 6),
                       Container(
-                        width: double.infinity,
+                        height: 140,
                         padding: const EdgeInsets.all(10),
                         decoration: BoxDecoration(
                           color: const Color(0xFF0F172A),
-                          borderRadius: BorderRadius.circular(8),
+                          borderRadius: BorderRadius.circular(10),
                         ),
-                        child: SelectableText(
-                          SupabaseService.setupSqlScript,
-                          style: const TextStyle(
-                            fontFamily: 'monospace',
-                            fontSize: 10.5,
-                            color: Color(0xFF6EE7B7),
+                        child: SingleChildScrollView(
+                          child: SelectableText(
+                            SupabaseService.setupSqlScript,
+                            style: const TextStyle(
+                              fontFamily: 'monospace',
+                              fontSize: 11,
+                              color: Color(0xFF38BDF8),
+                            ),
                           ),
                         ),
                       ),
+                    ],
                   ],
                 ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('إغلاق'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  // ==================== نافذة إدارة التظلمات وإعادة الرصد (Appeals Workflow) ====================
+  void _openAppealsManagerDialog() {
+    final receiptCtrl = TextEditingController();
+    final notesCtrl = TextEditingController();
+    final pinCtrl = TextEditingController();
+    final revCwCtrl = TextEditingController();
+    final revWrCtrl = TextEditingController();
+
+    int selectedSid = _students.isNotEmpty ? _students.first.id : 0;
+    String selectedCName = _courses.isNotEmpty ? _courses.first.name : '';
+    final canManage = DatabaseService.activeRole.canManageAppeals;
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setModalState) {
+          final appeals = DatabaseService.getAppeals();
+
+          return AlertDialog(
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+            title: Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFB45309).withOpacity(0.16),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Icon(Icons.gavel_rounded,
+                      color: Color(0xFFB45309), size: 26),
+                ),
+                const SizedBox(width: 10),
+                const Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'وحدة التظلمات وإعادة الرصد والمراجعة (Grade Appeals)',
+                        style: TextStyle(
+                            fontWeight: FontWeight.bold, fontSize: 15.5),
+                      ),
+                      Text(
+                        'تسجيل وفحص التظلمات وتعديل الدرجة المستحقة بأمان دون فك تشميع الكنترول بالكامل',
+                        style: TextStyle(fontSize: 11, color: Colors.grey),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            content: SizedBox(
+              width: 820,
+              height: 520,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (_students.isNotEmpty && _courses.isNotEmpty)
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: widget.isDark
+                            ? const Color(0xFF0B1324)
+                            : const Color(0xFFF8FAFC),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: widget.isDark
+                              ? PremiumColors.darkBorder
+                              : const Color(0xFFCBD5E1),
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text('تسجيل طلب تظلم جديد:',
+                              style: TextStyle(
+                                  fontWeight: FontWeight.bold, fontSize: 12.5)),
+                          const SizedBox(height: 8),
+                          Row(
+                            children: [
+                              SizedBox(
+                                width: 120,
+                                child: TextFormField(
+                                  controller: receiptCtrl,
+                                  decoration: const InputDecoration(
+                                    labelText: 'رقم الإيصال',
+                                    hintText: 'مثال: 4052',
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                flex: 3,
+                                child: DropdownButtonFormField<int>(
+                                  isExpanded: true,
+                                  value:
+                                      _students.any((s) => s.id == selectedSid)
+                                          ? selectedSid
+                                          : _students.first.id,
+                                  decoration: const InputDecoration(
+                                      labelText: 'الطالب المتظلم'),
+                                  items: _students
+                                      .map((s) => DropdownMenuItem(
+                                            value: s.id,
+                                            child: Text(
+                                              '[${s.id}] ${s.name}',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style:
+                                                  const TextStyle(fontSize: 12),
+                                            ),
+                                          ))
+                                      .toList(),
+                                  onChanged: (v) {
+                                    if (v != null) {
+                                      setModalState(() => selectedSid = v);
+                                    }
+                                  },
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                flex: 3,
+                                child: DropdownButtonFormField<String>(
+                                  isExpanded: true,
+                                  value: _courses
+                                          .any((c) => c.name == selectedCName)
+                                      ? selectedCName
+                                      : _courses.first.name,
+                                  decoration: const InputDecoration(
+                                      labelText: 'المقرر المتظلم فيه'),
+                                  items: _courses
+                                      .map((c) => DropdownMenuItem(
+                                            value: c.name,
+                                            child: Text(
+                                              '${c.code} - ${c.name}',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style:
+                                                  const TextStyle(fontSize: 12),
+                                            ),
+                                          ))
+                                      .toList(),
+                                  onChanged: (v) {
+                                    if (v != null) {
+                                      setModalState(() => selectedCName = v);
+                                    }
+                                  },
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              FilledButton.icon(
+                                style: FilledButton.styleFrom(
+                                    backgroundColor: const Color(0xFFB45309)),
+                                onPressed: canManage
+                                    ? () {
+                                        final st = _students.firstWhere(
+                                            (s) => s.id == selectedSid);
+                                        final cr = _courses.firstWhere(
+                                            (c) => c.name == selectedCName);
+                                        DatabaseService.submitGradeAppeal(
+                                          receiptNumber: receiptCtrl.text,
+                                          student: st,
+                                          course: cr,
+                                        );
+                                        receiptCtrl.clear();
+                                        setModalState(() {});
+                                        setState(() {});
+                                      }
+                                    : null,
+                                icon: const Icon(Icons.add_rounded, size: 17),
+                                label: const Text('تسجيل التظلم'),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  const SizedBox(height: 12),
+                  Expanded(
+                    child: appeals.isEmpty
+                        ? const Center(
+                            child: Text(
+                              'لا توجد طلبات تظلم مسجلة حالياً.',
+                              style:
+                                  TextStyle(color: Colors.grey, fontSize: 13),
+                            ),
+                          )
+                        : ListView.separated(
+                            itemCount: appeals.length,
+                            separatorBuilder: (_, __) =>
+                                const SizedBox(height: 8),
+                            itemBuilder: (context, i) {
+                              final ap = appeals[i];
+                              final isPending = ap.status == 'PENDING';
+                              final isApproved = ap.status == 'APPROVED';
+
+                              return Container(
+                                padding: const EdgeInsets.all(12),
+                                decoration: BoxDecoration(
+                                  color: isApproved
+                                      ? PremiumColors.successEmerald
+                                          .withOpacity(0.08)
+                                      : (isPending
+                                          ? Colors.amber.withOpacity(0.08)
+                                          : Colors.grey.withOpacity(0.06)),
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(
+                                    color: isApproved
+                                        ? PremiumColors.successEmerald
+                                        : (isPending
+                                            ? Colors.amber.shade700
+                                            : Colors.grey.shade400),
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            'إيصال #${ap.receiptNumber} — [${ap.studentId}] ${ap.studentName} | مقرر: ${ap.courseName}',
+                                            style: const TextStyle(
+                                                fontWeight: FontWeight.bold,
+                                                fontSize: 12.5),
+                                          ),
+                                          const SizedBox(height: 4),
+                                          Text(
+                                            isPending
+                                                ? 'الدرجة المرصودة: أعمال ${ap.oldCoursework.toStringAsFixed(0)} + تحريري ${ap.oldWritten.toStringAsFixed(0)} = ${ap.oldTotal.toStringAsFixed(0)} (${ap.oldGrade})'
+                                                : '${ap.statusLabel} | قبل: ${ap.oldTotal.toStringAsFixed(0)} (${ap.oldGrade}) ➔ بعد: ${ap.newTotal.toStringAsFixed(0)} (${ap.newGrade})',
+                                            style:
+                                                const TextStyle(fontSize: 11.5),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    if (isPending && canManage)
+                                      FilledButton.icon(
+                                        style: FilledButton.styleFrom(
+                                            backgroundColor:
+                                                PremiumColors.csBlue),
+                                        onPressed: () {
+                                          revCwCtrl.text = ap.oldCoursework
+                                              .toStringAsFixed(0);
+                                          revWrCtrl.text =
+                                              ap.oldWritten.toStringAsFixed(0);
+                                          notesCtrl.clear();
+                                          pinCtrl.clear();
+
+                                          showDialog(
+                                            context: context,
+                                            builder: (subCtx) => AlertDialog(
+                                              title: Text(
+                                                  'البت في تظلم [${ap.studentName}]'),
+                                              content: SizedBox(
+                                                width: 440,
+                                                child: Column(
+                                                  mainAxisSize:
+                                                      MainAxisSize.min,
+                                                  children: [
+                                                    Row(
+                                                      children: [
+                                                        Expanded(
+                                                          child: TextFormField(
+                                                            controller:
+                                                                revCwCtrl,
+                                                            keyboardType:
+                                                                TextInputType
+                                                                    .number,
+                                                            decoration:
+                                                                const InputDecoration(
+                                                                    labelText:
+                                                                        'أعمال السنة المعدلة (40)'),
+                                                          ),
+                                                        ),
+                                                        const SizedBox(
+                                                            width: 10),
+                                                        Expanded(
+                                                          child: TextFormField(
+                                                            controller:
+                                                                revWrCtrl,
+                                                            keyboardType:
+                                                                TextInputType
+                                                                    .number,
+                                                            decoration:
+                                                                const InputDecoration(
+                                                                    labelText:
+                                                                        'التحريري المعدل (60)'),
+                                                          ),
+                                                        ),
+                                                      ],
+                                                    ),
+                                                    const SizedBox(height: 10),
+                                                    TextFormField(
+                                                      controller: notesCtrl,
+                                                      decoration:
+                                                          const InputDecoration(
+                                                              labelText:
+                                                                  'تقرير لجنة الفحص الفني'),
+                                                    ),
+                                                    const SizedBox(height: 10),
+                                                    TextFormField(
+                                                      controller: pinCtrl,
+                                                      obscureText: true,
+                                                      decoration:
+                                                          const InputDecoration(
+                                                              labelText:
+                                                                  'الرمز التأميني لرئيس الكنترول (PIN)'),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                              actions: [
+                                                OutlinedButton(
+                                                  onPressed: () {
+                                                    final ok = DatabaseService
+                                                        .resolveGradeAppeal(
+                                                      appealId: ap.id,
+                                                      approveAdjustment: false,
+                                                      revisedCoursework40:
+                                                          ap.oldCoursework,
+                                                      revisedWritten60:
+                                                          ap.oldWritten,
+                                                      committeeNotes:
+                                                          notesCtrl.text,
+                                                      pin: pinCtrl.text,
+                                                    );
+                                                    if (ok) {
+                                                      Navigator.pop(subCtx);
+                                                      setModalState(() {});
+                                                      setState(() {});
+                                                    }
+                                                  },
+                                                  child: const Text(
+                                                      'رفض التظلم (مطابقة)'),
+                                                ),
+                                                FilledButton(
+                                                  style: FilledButton.styleFrom(
+                                                      backgroundColor:
+                                                          PremiumColors
+                                                              .successEmerald),
+                                                  onPressed: () {
+                                                    final cw = double.tryParse(
+                                                            revCwCtrl.text
+                                                                .trim()) ??
+                                                        ap.oldCoursework;
+                                                    final wr = double.tryParse(
+                                                            revWrCtrl.text
+                                                                .trim()) ??
+                                                        ap.oldWritten;
+                                                    final ok = DatabaseService
+                                                        .resolveGradeAppeal(
+                                                      appealId: ap.id,
+                                                      approveAdjustment: true,
+                                                      revisedCoursework40: cw,
+                                                      revisedWritten60: wr,
+                                                      committeeNotes:
+                                                          notesCtrl.text,
+                                                      pin: pinCtrl.text,
+                                                    );
+                                                    if (ok) {
+                                                      Navigator.pop(subCtx);
+                                                      setModalState(() {});
+                                                      setState(() {
+                                                        _refreshDataFromDatabase();
+                                                      });
+                                                    }
+                                                  },
+                                                  child: const Text(
+                                                      'اعتماد الدرجة الجديدة'),
+                                                ),
+                                              ],
+                                            ),
+                                          );
+                                        },
+                                        icon: const Icon(
+                                            Icons.rate_review_rounded,
+                                            size: 16),
+                                        label: const Text('فحص والبت'),
+                                      )
+                                    else if (!isPending)
+                                      OutlinedButton.icon(
+                                        onPressed: () {
+                                          final html = ReportService
+                                              .buildAppealResolutionMinuteHtml(
+                                            appeal: ap,
+                                            academicYear: _academicYear,
+                                            semesterName: _semesterName,
+                                          );
+                                          ReportService.printDocument(html);
+                                        },
+                                        icon: const Icon(Icons.print_rounded,
+                                            size: 16),
+                                        label: const Text('طباعة المحضر'),
+                                      ),
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
+                  ),
+                ],
               ),
             ),
             actions: [
@@ -2715,7 +3575,8 @@ class _ControlMainShellState extends State<ControlMainShell> {
                                 ),
                               );
                             },
-                            icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                            icon:
+                                const Icon(Icons.open_in_new_rounded, size: 16),
                             label: const Text(
                                 'تنزيل النسخة وفتح Google Drive الآن',
                                 style: TextStyle(fontSize: 12)),
@@ -3158,7 +4019,8 @@ class _ControlMainShellState extends State<ControlMainShell> {
                                   onPressed: () =>
                                       setState(() => _selectedNavIndex = 2),
                                   icon: const Icon(Icons.add_rounded),
-                                  label: const Text('إضافة مقررات من الإعدادات'),
+                                  label:
+                                      const Text('إضافة مقررات من الإعدادات'),
                                 ),
                               ],
                             ),
@@ -3360,7 +4222,9 @@ class _ControlMainShellState extends State<ControlMainShell> {
                                   side: const BorderSide(
                                       color: PremiumColors.csBlue),
                                 ),
-                                onPressed: DatabaseService.isResultLocked
+                                onPressed: (DatabaseService.isResultLocked ||
+                                        !DatabaseService
+                                            .activeRole.canEditStructure)
                                     ? null
                                     : _openBulkStudentsImportDialog,
                                 icon: const Icon(Icons.upload_file_rounded,
@@ -3376,7 +4240,9 @@ class _ControlMainShellState extends State<ControlMainShell> {
                                       horizontal: 9, vertical: 6),
                                   minimumSize: Size.zero,
                                 ),
-                                onPressed: DatabaseService.isResultLocked
+                                onPressed: (DatabaseService.isResultLocked ||
+                                        !DatabaseService
+                                            .activeRole.canEditStructure)
                                     ? null
                                     : () => _openStudentEditDialog(),
                                 icon: const Icon(Icons.person_add_rounded,
@@ -3408,7 +4274,8 @@ class _ControlMainShellState extends State<ControlMainShell> {
                                 FilledButton.icon(
                                   onPressed: _openBulkStudentsImportDialog,
                                   icon: const Icon(Icons.upload_file_rounded),
-                                  label: const Text('استيراد كشف الطلاب من Excel'),
+                                  label:
+                                      const Text('استيراد كشف الطلاب من Excel'),
                                 ),
                               ],
                             ),
@@ -3530,7 +4397,10 @@ class _ControlMainShellState extends State<ControlMainShell> {
                                             : PremiumColors.royalNavy,
                                       ),
                                       tooltip: 'تعديل القسم أو المواد المسجلة',
-                                      onPressed: DatabaseService.isResultLocked
+                                      onPressed: (DatabaseService
+                                                  .isResultLocked ||
+                                              !DatabaseService
+                                                  .activeRole.canEditStructure)
                                           ? null
                                           : () => _openStudentEditDialog(
                                               studentToEdit: st),
@@ -3659,7 +4529,9 @@ class _ControlMainShellState extends State<ControlMainShell> {
         DatabaseService.getGradesForCourse(_activeCourse.name);
     final isCourseAvailableInDept = _selectedDepartmentFilter == 'ALL' ||
         _activeCourse.departments.contains(_selectedDepartmentFilter);
-    final isLocked = DatabaseService.isResultLocked;
+    final isLocked = DatabaseService.isResultLocked ||
+        !DatabaseService.activeRole.canEditGrades;
+    final role = DatabaseService.activeRole;
 
     return Card(
       child: Padding(
@@ -3692,16 +4564,20 @@ class _ControlMainShellState extends State<ControlMainShell> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Text(
-                            '🔒 تم تشميع واعتماد النتيجة رسمياً من لجنة الكنترول والعميد',
-                            style: TextStyle(
+                          Text(
+                            DatabaseService.isResultLocked
+                                ? '🔒 تم تشميع واعتماد النتيجة رسمياً من لجنة الكنترول والعميد'
+                                : '👁️ وضع المراجعة والتدقيق (قراءة فقط حسب صلاحيات حسابك)',
+                            style: const TextStyle(
                               color: PremiumColors.dangerRuby,
                               fontWeight: FontWeight.w900,
                               fontSize: 13,
                             ),
                           ),
                           Text(
-                            'كافة خانات الدرجات وأزرار التسكين مغلقة حالياً للقراءة والطباعة فقط (معتمدة بواسطة: ${DatabaseService.lockedBy ?? _settings.controlHeadName} بتاريخ ${DatabaseService.lockedAt ?? ""}).',
+                            DatabaseService.isResultLocked
+                                ? 'كافة خانات الدرجات وأزرار التسكين مغلقة حالياً للقراءة والطباعة فقط (معتمدة بواسطة: ${DatabaseService.lockedBy ?? _settings.controlHeadName} بتاريخ ${DatabaseService.lockedAt ?? ""}).'
+                                : 'حسابك مسجل بصلاحية مراجع / عميد الكلية؛ يمكنك استعراض الدرجات وطباعة التقارير دون تعديل.',
                             style: TextStyle(
                               color: widget.isDark
                                   ? Colors.white70
@@ -3712,15 +4588,17 @@ class _ControlMainShellState extends State<ControlMainShell> {
                         ],
                       ),
                     ),
-                    TextButton.icon(
-                      onPressed: _openUnlockResultDialog,
-                      icon: const Icon(Icons.key_rounded, size: 16),
-                      label: const Text('طلب فك التشميع',
-                          style: TextStyle(
-                              fontSize: 11.5, fontWeight: FontWeight.bold)),
-                      style: TextButton.styleFrom(
-                          foregroundColor: PremiumColors.dangerRuby),
-                    ),
+                    if (DatabaseService.isResultLocked &&
+                        role.canLockOrUnlock)
+                      TextButton.icon(
+                        onPressed: _openUnlockResultDialog,
+                        icon: const Icon(Icons.key_rounded, size: 16),
+                        label: const Text('طلب فك التشميع',
+                            style: TextStyle(
+                                fontSize: 11.5, fontWeight: FontWeight.bold)),
+                        style: TextButton.styleFrom(
+                            foregroundColor: PremiumColors.dangerRuby),
+                      ),
                   ],
                 ),
               ),
@@ -3816,7 +4694,9 @@ class _ControlMainShellState extends State<ControlMainShell> {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             FilledButton.icon(
-                              onPressed: _openMercyEngineDialog,
+                              onPressed: role.canApplyMercy
+                                  ? _openMercyEngineDialog
+                                  : null,
                               icon: const Icon(Icons.auto_fix_high_rounded,
                                   size: 17),
                               label: const Text('قواعد الرأفة',
@@ -3829,7 +4709,9 @@ class _ControlMainShellState extends State<ControlMainShell> {
                             ),
                             const SizedBox(width: 8),
                             FilledButton.icon(
-                              onPressed: (enrolled.isNotEmpty && !isLocked)
+                              onPressed: (enrolled.isNotEmpty &&
+                                      !isLocked &&
+                                      role.canManageSecrets)
                                   ? _openSecretNumbersManagerDialog
                                   : null,
                               icon:
@@ -4463,7 +5345,7 @@ class _ControlMainShellState extends State<ControlMainShell> {
               _buildReportActionCard(
                 title: '1. كشف حضور وانصراف اللجان',
                 subtitle: _selectedCommitteeNumber == 0
-                    ? 'طباعة كشوف كل اللجان ($totalComm لجان) دفعة واحدة مع فواصل صفحات.'
+                    ? 'طباعة كشوف كل اللجان ($totalComm لجان) دفعة واحدة مع مقر القاعة وفواصل صفحات.'
                     : 'طباعة كشف لجنة رقم ($_selectedCommitteeNumber) فقط من إجمالي $totalComm لجان.',
                 icon: Icons.fact_check_rounded,
                 accentColor: PremiumColors.csBlue,
@@ -4544,7 +5426,7 @@ class _ControlMainShellState extends State<ControlMainShell> {
               _buildReportActionCard(
                 title: '4. بطاقات أرقام الجلوس للمقاعد',
                 subtitle:
-                    '4 كروت منسقة لكل صفحة A4 تلصق على الديسكات، تشمل المقررات المسجلة للطالب وتوقيع الكنترول.',
+                    '4 كروت منسقة لكل صفحة A4 تلصق على الديسكات، مزودة برمز تحقق QR Code ومقر اللجنة.',
                 icon: Icons.badge_rounded,
                 accentColor: Colors.deepPurple,
                 onPrintPreview: () {
@@ -4576,7 +5458,7 @@ class _ControlMainShellState extends State<ControlMainShell> {
               _buildReportActionCard(
                 title: '5. بيان درجات الطالب الفردي',
                 subtitle:
-                    'شهادة تقديرات رسمية للطالب المحدد [${_activeStudent.id}]، مع تفاصيل مواده ومعدله الفصلي والتراكمي.',
+                    'شهادة تقديرات رسمية مزودة بـ QR Code للطالب المحدد [${_activeStudent.id}] مع معدله الفصلي والتراكمي.',
                 icon: Icons.person_pin_rounded,
                 accentColor: PremiumColors.successEmerald,
                 onPrintPreview: () {
@@ -4678,6 +5560,67 @@ class _ControlMainShellState extends State<ControlMainShell> {
                     content: html,
                     fileName:
                         'كشف_إعلان_النتيجة_${_selectedDepartmentFilter}.doc',
+                    mimeType: 'application/msword',
+                  );
+                },
+              ),
+              _buildReportActionCard(
+                title: '10. كشف الإرشاد الأكاديمي والمتعثرين والإنذارات',
+                subtitle:
+                    'حصر الطلاب الواقعين تحت الإنذار الأكاديمي ومواد الرسوب والحد الأقصى للساعات لتسليمه للمرشدين.',
+                icon: Icons.support_agent_rounded,
+                accentColor: PremiumColors.dangerRuby,
+                onPrintPreview: () {
+                  final html = ReportService.buildProbationFollowUpPrintHtml(
+                    academicYear: _academicYear,
+                    semesterName: _semesterName,
+                    department: _selectedDepartmentFilter,
+                  );
+                  ReportService.printDocument(html);
+                },
+                onDownloadWord: () {
+                  final html = ReportService.buildProbationFollowUpExcelHtml(
+                    academicYear: _academicYear,
+                    semesterName: _semesterName,
+                    department: _selectedDepartmentFilter,
+                  );
+                  ReportService.downloadDocument(
+                    content: html,
+                    fileName:
+                        'كشف_الإرشاد_الأكاديمي_للمتعثرين_${_selectedDepartmentFilter}.xls',
+                    mimeType: 'application/vnd.ms-excel',
+                  );
+                },
+              ),
+              _buildReportActionCard(
+                title: '11. التقرير الختامي لمجلس الكلية والجامعة',
+                subtitle:
+                    'ملخص تنفيذي معتمد لمجلس الكلية يوضح مقارنة الشعب وتوزيع التقديرات (A+ إلى F) مع ختم QR Code.',
+                icon: Icons.account_balance_wallet_rounded,
+                accentColor: PremiumColors.royalNavy,
+                onPrintPreview: () {
+                  final html =
+                      ReportService.buildFacultyCouncilExecutiveSummaryHtml(
+                    students: _students,
+                    courses: _courses,
+                    gradesMap: _gradesMap,
+                    academicYear: _academicYear,
+                    semesterName: _semesterName,
+                  );
+                  ReportService.printDocument(html);
+                },
+                onDownloadWord: () {
+                  final html =
+                      ReportService.buildFacultyCouncilExecutiveSummaryHtml(
+                    students: _students,
+                    courses: _courses,
+                    gradesMap: _gradesMap,
+                    academicYear: _academicYear,
+                    semesterName: _semesterName,
+                  );
+                  ReportService.downloadDocument(
+                    content: html,
+                    fileName: 'التقرير_الختامي_لمجلس_الكلية.doc',
                     mimeType: 'application/msword',
                   );
                 },
@@ -5127,7 +6070,7 @@ class _ControlMainShellState extends State<ControlMainShell> {
     );
   }
 
-  // ==================== باقي دوال الشاشات والنوافذ المساندة ====================
+  // ==================== دوال الاستيراد والأرقام السرية والتشميع ====================
 
   void _downloadCourseTemplateCsv() {
     final content = ReportService.buildCourseGradingTemplateExcelHtml(
@@ -5513,8 +6456,8 @@ class _ControlMainShellState extends State<ControlMainShell> {
   }
 
   void _openLockResultDialog() {
-    final nameCtrl =
-        TextEditingController(text: '${_settings.controlHeadName} - رئيس الكنترول');
+    final nameCtrl = TextEditingController(
+        text: '${_settings.controlHeadName} - رئيس الكنترول');
     final pinCtrl = TextEditingController();
     final notesCtrl = TextEditingController(
         text: 'تمت مراجعة شيت الرصد ومطابقته بدقة واعتماد النتيجة رسمياً.');
@@ -5653,8 +6596,8 @@ class _ControlMainShellState extends State<ControlMainShell> {
   }
 
   void _openUnlockResultDialog() {
-    final nameCtrl =
-        TextEditingController(text: '${_settings.controlHeadName} - رئيس الكنترول');
+    final nameCtrl = TextEditingController(
+        text: '${_settings.controlHeadName} - رئيس الكنترول');
     final pinCtrl = TextEditingController();
     final reasonCtrl = TextEditingController();
     String? localError;
@@ -6023,7 +6966,8 @@ class _ControlMainShellState extends State<ControlMainShell> {
     final genCount = _courses
         .where((c) => c.courseType == 'GENERAL' || c.isGeneralRequirement)
         .length;
-    final isLocked = DatabaseService.isResultLocked;
+    final isLocked = DatabaseService.isResultLocked ||
+        !DatabaseService.activeRole.canEditStructure;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -6778,9 +7722,10 @@ class _ControlMainShellState extends State<ControlMainShell> {
     );
   }
 
-  // ==================== 5. شاشة إعدادات المؤسسة والهيكل الأكاديمي والتشعيب ====================
+  // ==================== 5. شاشة إعدادات المؤسسة والهيكل الأكاديمي والتشعيب والقاعات ====================
   Widget _buildInstitutionSettingsScreen() {
     final current = _settings;
+    final canEdit = DatabaseService.activeRole.canEditStructure;
     final univArCtrl = TextEditingController(text: current.universityNameAr);
     final univEnCtrl = TextEditingController(text: current.universityNameEn);
     final facArCtrl = TextEditingController(text: current.facultyNameAr);
@@ -6795,11 +7740,20 @@ class _ControlMainShellState extends State<ControlMainShell> {
     final mem2Ctrl = TextEditingController(text: current.controlMember2Name);
 
     final profTitleCtrl = TextEditingController(
-        text: DatabaseService.activeProfile?.title ?? 'كنترول ${current.levelNameAr}');
+        text: DatabaseService.activeProfile?.title ??
+            'كنترول ${current.levelNameAr}');
     final profUserCtrl = TextEditingController(
         text: DatabaseService.activeProfile?.username ?? 'admin');
     final profPinCtrl = TextEditingController(
         text: DatabaseService.activeProfile?.pin ?? '2026');
+    final opUserCtrl = TextEditingController(
+        text: DatabaseService.activeProfile?.operatorUsername ?? 'entry');
+    final opPinCtrl = TextEditingController(
+        text: DatabaseService.activeProfile?.operatorPin ?? '1111');
+    final audUserCtrl = TextEditingController(
+        text: DatabaseService.activeProfile?.auditorUsername ?? 'dean');
+    final audPinCtrl = TextEditingController(
+        text: DatabaseService.activeProfile?.auditorPin ?? '0000');
 
     int levelNum = current.levelNumber;
     bool hasSpec = current.hasSpecialization;
@@ -6810,6 +7764,14 @@ class _ControlMainShellState extends State<ControlMainShell> {
         .map((d) => DepartmentConfig(
             code: d.code, name: d.name, colorValue: d.colorValue))
         .toList();
+    List<ExamHallConfig> editableHalls = current.examHalls
+        .map((h) => ExamHallConfig(
+            id: h.id,
+            name: h.name,
+            capacity: h.capacity,
+            building: h.building,
+            supervisorName: h.supervisorName))
+        .toList();
 
     return StatefulBuilder(
       builder: (context, setPanelState) {
@@ -6817,6 +7779,32 @@ class _ControlMainShellState extends State<ControlMainShell> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              if (!canEdit)
+                Container(
+                  margin: const EdgeInsets.only(bottom: 12),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: PremiumColors.dangerRuby.withOpacity(0.14),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: PremiumColors.dangerRuby),
+                  ),
+                  child: const Row(
+                    children: [
+                      Icon(Icons.lock_person_rounded,
+                          color: PremiumColors.dangerRuby),
+                      SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          '🔒 وضع العرض فقط: تعديل هوية المؤسسة، الأقسام، القاعات، وكلمات المرور مقتصر على (رئيس لجنة الكنترول) فقط.',
+                          style: TextStyle(
+                              color: PremiumColors.dangerRuby,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 12.5),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               Card(
                 child: Padding(
                   padding: const EdgeInsets.all(16),
@@ -6842,7 +7830,7 @@ class _ControlMainShellState extends State<ControlMainShell> {
                                   fontWeight: FontWeight.w900, fontSize: 15.5),
                             ),
                             Text(
-                              'خصّص الشعارات، اسم الجامعة والكلية، الفرقة الدراسية، نظام التشعيب والأقسام، وأسماء التوقيعات الرسمية دون الحاجة لتعديل الكود.',
+                              'خصّص الشعارات، اسم الجامعة والكلية، الفرقة الدراسية، نظام التشعيب والأقسام، القاعات والمدرجات، وصلاحيات الأعضاء.',
                               style:
                                   TextStyle(fontSize: 12, color: Colors.grey),
                             ),
@@ -6855,66 +7843,77 @@ class _ControlMainShellState extends State<ControlMainShell> {
                           padding: const EdgeInsets.symmetric(
                               horizontal: 20, vertical: 14),
                         ),
-                        onPressed: () async {
-                          final updated = InstitutionSettings(
-                            universityNameAr: univArCtrl.text.trim().isEmpty
-                                ? 'جامعة العريش'
-                                : univArCtrl.text.trim(),
-                            universityNameEn: univEnCtrl.text.trim().isEmpty
-                                ? 'Arish University'
-                                : univEnCtrl.text.trim(),
-                            facultyNameAr: facArCtrl.text.trim().isEmpty
-                                ? 'كلية الحاسبات والمعلومات'
-                                : facArCtrl.text.trim(),
-                            facultyNameEn: facEnCtrl.text.trim().isEmpty
-                                ? 'Faculty of Computers & Information'
-                                : facEnCtrl.text.trim(),
-                            universityLogoBase64: univLogo,
-                            facultyLogoBase64: facLogo,
-                            levelNameAr: levelArCtrl.text.trim().isEmpty
-                                ? 'الفرقة الثالثة'
-                                : levelArCtrl.text.trim(),
-                            levelNumber: levelNum,
-                            hasSpecialization: hasSpec,
-                            specializationStartLevel: specStartLevel,
-                            departments: editableDepts.isEmpty
-                                ? [
-                                    DepartmentConfig(
-                                      code: 'GENERAL',
-                                      name: 'عام',
-                                      colorValue: 0xFF2563EB,
-                                    )
-                                  ]
-                                : editableDepts,
-                            presidentName: presCtrl.text.trim(),
-                            deanName: deanCtrl.text.trim(),
-                            viceDeanName: viceDeanCtrl.text.trim(),
-                            controlHeadName: headCtrl.text.trim(),
-                            controlMember1Name: mem1Ctrl.text.trim(),
-                            controlMember2Name: mem2Ctrl.text.trim(),
-                          );
+                        onPressed: canEdit
+                            ? () async {
+                                final updated = InstitutionSettings(
+                                  universityNameAr:
+                                      univArCtrl.text.trim().isEmpty
+                                          ? 'جامعة العريش'
+                                          : univArCtrl.text.trim(),
+                                  universityNameEn:
+                                      univEnCtrl.text.trim().isEmpty
+                                          ? 'Arish University'
+                                          : univEnCtrl.text.trim(),
+                                  facultyNameAr: facArCtrl.text.trim().isEmpty
+                                      ? 'كلية الحاسبات والمعلومات'
+                                      : facArCtrl.text.trim(),
+                                  facultyNameEn: facEnCtrl.text.trim().isEmpty
+                                      ? 'Faculty of Computers & Information'
+                                      : facEnCtrl.text.trim(),
+                                  universityLogoBase64: univLogo,
+                                  facultyLogoBase64: facLogo,
+                                  levelNameAr: levelArCtrl.text.trim().isEmpty
+                                      ? 'الفرقة الثالثة'
+                                      : levelArCtrl.text.trim(),
+                                  levelNumber: levelNum,
+                                  hasSpecialization: hasSpec,
+                                  specializationStartLevel: specStartLevel,
+                                  departments: editableDepts.isEmpty
+                                      ? [
+                                          DepartmentConfig(
+                                            code: 'GENERAL',
+                                            name: 'عام',
+                                            colorValue: 0xFF2563EB,
+                                          )
+                                        ]
+                                      : editableDepts,
+                                  examHalls: editableHalls,
+                                  presidentName: presCtrl.text.trim(),
+                                  deanName: deanCtrl.text.trim(),
+                                  viceDeanName: viceDeanCtrl.text.trim(),
+                                  controlHeadName: headCtrl.text.trim(),
+                                  controlMember1Name: mem1Ctrl.text.trim(),
+                                  controlMember2Name: mem2Ctrl.text.trim(),
+                                );
 
-                          await DatabaseService.updateInstitutionSettings(
-                              updated);
-                          await DatabaseService.updateActiveProfileCredentials(
-                            newTitle: profTitleCtrl.text.trim(),
-                            newUsername: profUserCtrl.text.trim(),
-                            newPin: profPinCtrl.text.trim(),
-                          );
+                                await DatabaseService.updateInstitutionSettings(
+                                    updated);
+                                await DatabaseService
+                                    .updateActiveProfileCredentials(
+                                  newTitle: profTitleCtrl.text.trim(),
+                                  newUsername: profUserCtrl.text.trim(),
+                                  newPin: profPinCtrl.text.trim(),
+                                  newOperatorUser: opUserCtrl.text.trim(),
+                                  newOperatorPin: opPinCtrl.text.trim(),
+                                  newAuditorUser: audUserCtrl.text.trim(),
+                                  newAuditorPin: audPinCtrl.text.trim(),
+                                );
 
-                          setState(() => _refreshDataFromDatabase());
-                          _triggerAutoSyncIfEnabled();
+                                setState(() => _refreshDataFromDatabase());
+                                _triggerAutoSyncIfEnabled();
 
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text(
-                                    '✅ تم حفظ وتطبيق كافة إعدادات المؤسسة والشعارات والأقسام بنجاح!'),
-                                backgroundColor: PremiumColors.successEmerald,
-                              ),
-                            );
-                          }
-                        },
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text(
+                                          '✅ تم حفظ وتطبيق كافة إعدادات المؤسسة والشعارات والأقسام والقاعات بنجاح!'),
+                                      backgroundColor:
+                                          PremiumColors.successEmerald,
+                                    ),
+                                  );
+                                }
+                              }
+                            : null,
                         icon: const Icon(Icons.save_rounded, size: 20),
                         label: const Text('حفظ وتطبيق كافة الإعدادات',
                             style: TextStyle(fontWeight: FontWeight.bold)),
@@ -7054,13 +8053,17 @@ class _ControlMainShellState extends State<ControlMainShell> {
                                         labelText: 'رقم الفرقة'),
                                     items: const [
                                       DropdownMenuItem(
-                                          value: 1, child: Text('الفرقة الأولى')),
+                                          value: 1,
+                                          child: Text('الفرقة الأولى')),
                                       DropdownMenuItem(
-                                          value: 2, child: Text('الفرقة الثانية')),
+                                          value: 2,
+                                          child: Text('الفرقة الثانية')),
                                       DropdownMenuItem(
-                                          value: 3, child: Text('الفرقة الثالثة')),
+                                          value: 3,
+                                          child: Text('الفرقة الثالثة')),
                                       DropdownMenuItem(
-                                          value: 4, child: Text('الفرقة الرابعة')),
+                                          value: 4,
+                                          child: Text('الفرقة الرابعة')),
                                     ],
                                     onChanged: (v) {
                                       if (v != null) {
@@ -7101,13 +8104,17 @@ class _ControlMainShellState extends State<ControlMainShell> {
                                     items: const [
                                       DropdownMenuItem(
                                           value: 1,
-                                          child: Text('الفرقة الأولى (من البداية)')),
+                                          child: Text(
+                                              'الفرقة الأولى (من البداية)')),
                                       DropdownMenuItem(
-                                          value: 2, child: Text('الفرقة الثانية')),
+                                          value: 2,
+                                          child: Text('الفرقة الثانية')),
                                       DropdownMenuItem(
-                                          value: 3, child: Text('الفرقة الثالثة')),
+                                          value: 3,
+                                          child: Text('الفرقة الثالثة')),
                                       DropdownMenuItem(
-                                          value: 4, child: Text('الفرقة الرابعة')),
+                                          value: 4,
+                                          child: Text('الفرقة الرابعة')),
                                     ],
                                     onChanged: (v) {
                                       if (v != null) {
@@ -7190,6 +8197,52 @@ class _ControlMainShellState extends State<ControlMainShell> {
                                     ),
                                 ],
                               ),
+                            const Divider(height: 18),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(
+                                  'القاعات والمدرجات الامتحانية (${editableHalls.length}):',
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 12.5),
+                                ),
+                                FilledButton.tonalIcon(
+                                  onPressed: () {
+                                    _openAddExamHallDialog((hall) =>
+                                        setPanelState(
+                                            () => editableHalls.add(hall)));
+                                  },
+                                  icon: const Icon(Icons.meeting_room_rounded,
+                                      size: 16),
+                                  label: const Text('إضافة مدرج / قاعة',
+                                      style: TextStyle(fontSize: 11.5)),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: [
+                                for (int i = 0; i < editableHalls.length; i++)
+                                  Chip(
+                                    avatar: const Icon(
+                                        Icons.meeting_room_outlined,
+                                        size: 15),
+                                    label: Text(
+                                      '${editableHalls[i].name} (${editableHalls[i].building})',
+                                      style: const TextStyle(fontSize: 11.5),
+                                    ),
+                                    deleteIcon: const Icon(Icons.close_rounded,
+                                        size: 15),
+                                    onDeleted: editableHalls.length > 1
+                                        ? () => setPanelState(
+                                            () => editableHalls.removeAt(i))
+                                        : null,
+                                  ),
+                              ],
+                            ),
                           ],
                         ),
                       ),
@@ -7301,7 +8354,8 @@ class _ControlMainShellState extends State<ControlMainShell> {
                                 Icon(Icons.admin_panel_settings_rounded,
                                     color: PremiumColors.dangerRuby),
                                 SizedBox(width: 8),
-                                Text('4. بيانات الدخول والتأمين للكنترول الحالي',
+                                Text(
+                                    '4. بيانات الدخول وصلاحيات الأدوار (RBAC)',
                                     style: TextStyle(
                                         fontWeight: FontWeight.bold,
                                         fontSize: 14)),
@@ -7313,18 +8367,65 @@ class _ControlMainShellState extends State<ControlMainShell> {
                               decoration: const InputDecoration(
                                   labelText: 'اسم حساب الكنترول في شاشة الدخول'),
                             ),
-                            const SizedBox(height: 12),
-                            TextFormField(
-                              controller: profUserCtrl,
-                              decoration: const InputDecoration(
-                                  labelText: 'اسم المستخدم (Username)'),
+                            const SizedBox(height: 10),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: TextFormField(
+                                    controller: profUserCtrl,
+                                    decoration: const InputDecoration(
+                                        labelText: 'مستخدم رئيس الكنترول'),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: TextFormField(
+                                    controller: profPinCtrl,
+                                    decoration: const InputDecoration(
+                                        labelText: 'PIN رئيس الكنترول'),
+                                  ),
+                                ),
+                              ],
                             ),
-                            const SizedBox(height: 12),
-                            TextFormField(
-                              controller: profPinCtrl,
-                              decoration: const InputDecoration(
-                                labelText: 'الرمز السري للدخول والتشميع (PIN)',
-                              ),
+                            const SizedBox(height: 10),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: TextFormField(
+                                    controller: opUserCtrl,
+                                    decoration: const InputDecoration(
+                                        labelText: 'مستخدم عضو الرصد'),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: TextFormField(
+                                    controller: opPinCtrl,
+                                    decoration: const InputDecoration(
+                                        labelText: 'PIN عضو الرصد'),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: TextFormField(
+                                    controller: audUserCtrl,
+                                    decoration: const InputDecoration(
+                                        labelText: 'مستخدم المراجع / العميد'),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: TextFormField(
+                                    controller: audPinCtrl,
+                                    decoration: const InputDecoration(
+                                        labelText: 'PIN المراجع'),
+                                  ),
+                                ),
+                              ],
                             ),
                           ],
                         ),
@@ -7337,6 +8438,62 @@ class _ControlMainShellState extends State<ControlMainShell> {
           ),
         );
       },
+    );
+  }
+
+  void _openAddExamHallDialog(ValueChanged<ExamHallConfig> onAdd) {
+    final nameCtrl = TextEditingController();
+    final buildCtrl = TextEditingController(text: 'مبنى الكلية الرئيسي');
+    final capCtrl = TextEditingController(text: '35');
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('إضافة مدرج أو قاعة امتحانية',
+            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+        content: SizedBox(
+          width: 400,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextFormField(
+                controller: nameCtrl,
+                decoration: const InputDecoration(
+                    labelText: 'اسم المدرج / القاعة (مثال: مدرج 3)'),
+              ),
+              const SizedBox(height: 10),
+              TextFormField(
+                controller: buildCtrl,
+                decoration: const InputDecoration(labelText: 'المبنى / الدور'),
+              ),
+              const SizedBox(height: 10),
+              TextFormField(
+                controller: capCtrl,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: 'سعة القاعة'),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+          FilledButton(
+            onPressed: () {
+              final n = nameCtrl.text.trim();
+              if (n.isEmpty) return;
+              onAdd(ExamHallConfig(
+                id: 'hall_${DateTime.now().millisecondsSinceEpoch}',
+                name: n,
+                building: buildCtrl.text.trim(),
+                capacity: int.tryParse(capCtrl.text.trim()) ?? 35,
+              ));
+              Navigator.pop(ctx);
+            },
+            child: const Text('إضافة القاعة'),
+          ),
+        ],
+      ),
     );
   }
 
@@ -7399,8 +8556,7 @@ class _ControlMainShellState extends State<ControlMainShell> {
                 ),
                 onPressed: onUpload,
                 icon: const Icon(Icons.upload_rounded, size: 15),
-                label:
-                    const Text('رفع شعار', style: TextStyle(fontSize: 11)),
+                label: const Text('رفع شعار', style: TextStyle(fontSize: 11)),
               ),
               if (base64Data != null) ...[
                 const SizedBox(width: 6),
@@ -7483,7 +8639,8 @@ class _ControlMainShellState extends State<ControlMainShell> {
           ),
           actions: [
             TextButton(
-                onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('إلغاء')),
             FilledButton(
               onPressed: () {
                 final code = codeCtrl.text.trim().toUpperCase();
@@ -7511,8 +8668,7 @@ class _ControlMainShellState extends State<ControlMainShell> {
     final liveGpas = filtered
         .map((s) => DatabaseService.calculateStudentAcademicSummary(s).liveCgpa)
         .toList();
-    final avgCgpa =
-        total > 0 ? liveGpas.reduce((a, b) => a + b) / total : 0.0;
+    final avgCgpa = total > 0 ? liveGpas.reduce((a, b) => a + b) / total : 0.0;
     final maxCgpa = total > 0 ? liveGpas.first : 0.0;
     final minCgpa = total > 0 ? liveGpas.last : 0.0;
 
@@ -7705,35 +8861,96 @@ class _ControlMainShellState extends State<ControlMainShell> {
     final fresh = filtered.where((s) => s.status == 'مستجد').length;
     final retained = filtered.where((s) => s.status != 'مستجد').length;
     final total = filtered.length;
+    final atRisk = DatabaseService.getProbationAndAtRiskStudents(
+        department: _selectedDepartmentFilter);
 
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: const Text('تقرير حالة القيد والإنذارات الأكاديمية',
+        title: const Text('تقرير حالة القيد والإنذارات الأكاديمية والمتعثرين',
             style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
         content: SizedBox(
-          width: 500,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _buildChartBarRow('مستجد (Regular)', fresh, total,
-                  PremiumColors.successEmerald),
-              _buildChartBarRow('باقي للإعادة (Retained)', retained, total,
-                  PremiumColors.dangerRuby),
-            ],
+          width: 620,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _buildChartBarRow('مستجد (Regular)', fresh, total,
+                    PremiumColors.successEmerald),
+                _buildChartBarRow('باقي للإعادة (Retained)', retained, total,
+                    PremiumColors.dangerRuby),
+                const Divider(height: 20),
+                Text(
+                  'حالات الإنذار الأكاديمي والرسوب (${atRisk.length} طالب):',
+                  style: const TextStyle(
+                      fontWeight: FontWeight.bold, fontSize: 13),
+                ),
+                const SizedBox(height: 8),
+                if (atRisk.isEmpty)
+                  const Text('لا توجد حالات تعثر أو إنذار أكاديمي مسجلة.',
+                      style: TextStyle(color: Colors.grey, fontSize: 12))
+                else
+                  SizedBox(
+                    height: 200,
+                    child: ListView.separated(
+                      itemCount: atRisk.length,
+                      separatorBuilder: (_, __) => const Divider(height: 6),
+                      itemBuilder: (context, i) {
+                        final r = atRisk[i];
+                        return ListTile(
+                          dense: true,
+                          title: Text(
+                            '[${r.student.id}] ${r.student.name} (${r.student.department})',
+                            style: const TextStyle(
+                                fontWeight: FontWeight.bold, fontSize: 12),
+                          ),
+                          subtitle: Text(
+                            '${r.riskLevel} | مواد الرسوب: ${r.failedCourses.isEmpty ? "لا يوجد" : r.failedCourses.join("، ")}',
+                            style: const TextStyle(fontSize: 11),
+                          ),
+                          trailing: Text(
+                            'CGPA: ${r.liveCgpa.toStringAsFixed(3)}',
+                            style: const TextStyle(
+                                fontWeight: FontWeight.bold,
+                                color: PremiumColors.dangerRuby),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+              ],
+            ),
           ),
         ),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(ctx), child: const Text('إغلاق')),
+          OutlinedButton.icon(
+            onPressed: () {
+              final html = ReportService.buildProbationFollowUpExcelHtml(
+                academicYear: _academicYear,
+                semesterName: _semesterName,
+                department: _selectedDepartmentFilter,
+              );
+              ReportService.downloadDocument(
+                content: html,
+                fileName:
+                    'كشف_الإرشاد_الأكاديمي_للمتعثرين_${_selectedDepartmentFilter}.xls',
+                mimeType: 'application/vnd.ms-excel',
+              );
+            },
+            icon: const Icon(Icons.support_agent_rounded, size: 17),
+            label: const Text('كشف المرشد الأكاديمي (Excel)'),
+          ),
           FilledButton.icon(
             onPressed: () {
               Navigator.pop(ctx);
               _exportAcademicStatusKpiReport();
             },
             icon: const Icon(Icons.file_download_rounded),
-            label: const Text('تنزيل تقرير حالة القيد (Excel)'),
+            label: const Text('تقرير حالة القيد (Excel)'),
           ),
         ],
       ),
@@ -8370,7 +9587,8 @@ class _ControlMainShellState extends State<ControlMainShell> {
                             }
                           },
                           icon: const Icon(Icons.file_open_rounded, size: 17),
-                          label: const Text('📁 اختيار ملف إكسيل (.xls / .csv)'),
+                          label:
+                              const Text('📁 اختيار ملف إكسيل (.xls / .csv)'),
                           style: FilledButton.styleFrom(
                               backgroundColor: PremiumColors.csBlue),
                         ),

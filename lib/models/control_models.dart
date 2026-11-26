@@ -1,23 +1,16 @@
 // lib/models/control_models.dart
 
-/// 1. نموذج بيانات المقرر الدراسي
+/// 1. نموذج بيانات المقرر الدراسي (Course Metadata)
 class CourseMetadata {
-  String id;
-  String name;
-  String code;
-  int creditHours;
-  String instructor;
-  String examDate;
-  int defaultCommitteeSize;
-
-  /// تصنيف المقرر:
-  /// 'CORE' = مقرر أساسي (إجباري)
-  /// 'ELECTIVE' = مقرر اختياري
-  /// 'GENERAL' = متطلب عام / جامعة
-  String courseType;
-
-  bool isGeneralRequirement;
-  List<String> departments;
+  final String id;
+  final String name;
+  final String code;
+  final int creditHours;
+  final String instructor;
+  final String examDate;
+  final String courseType; // 'CORE', 'ELECTIVE', 'GENERAL'
+  final bool isGeneralRequirement;
+  final List<String> departments;
 
   CourseMetadata({
     required this.id,
@@ -26,45 +19,71 @@ class CourseMetadata {
     required this.creditHours,
     required this.instructor,
     this.examDate = '2026 / 01 / 15',
-    this.defaultCommitteeSize = 20,
     this.courseType = 'CORE',
     this.isGeneralRequirement = false,
     required this.departments,
-  }) {
-    if (courseType == 'GENERAL') {
-      isGeneralRequirement = true;
-    }
-  }
-
-  String get departmentLabel => departments.length > 1
-      ? 'عام (${departments.join(" + ")})'
-      : (departments.isNotEmpty ? departments.first : 'عام');
+  });
 
   String get courseTypeLabel {
-    switch (courseType) {
-      case 'ELECTIVE':
-        return 'مقرر اختياري';
-      case 'GENERAL':
-        return 'متطلب عام (جامعة)';
-      case 'CORE':
-      default:
-        return 'مقرر أساسي (إجباري)';
+    if (isGeneralRequirement || courseType == 'GENERAL') {
+      return 'متطلب عام (P/F)';
     }
+    if (courseType == 'ELECTIVE') {
+      return 'مقرر اختياري';
+    }
+    return 'مقرر أساسي (إجباري)';
   }
+
+  String get departmentLabel {
+    if (departments.isEmpty || departments.contains('GENERAL')) {
+      return 'عام';
+    }
+    if (departments.length >= 3) {
+      return 'جميع الشعب (${departments.join(" + ")})';
+    }
+    return departments.join(' + ');
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'code': code,
+        'creditHours': creditHours,
+        'instructor': instructor,
+        'examDate': examDate,
+        'courseType': courseType,
+        'isGeneralRequirement': isGeneralRequirement,
+        'departments': departments,
+      };
+
+  factory CourseMetadata.fromJson(Map<String, dynamic> json) => CourseMetadata(
+        id: json['id']?.toString() ?? '',
+        name: json['name']?.toString() ?? '',
+        code: json['code']?.toString() ?? '',
+        creditHours: (json['creditHours'] as num?)?.toInt() ?? 3,
+        instructor: json['instructor']?.toString() ?? 'هيئة التدريس',
+        examDate: json['examDate']?.toString() ?? '2026 / 01 / 15',
+        courseType: json['courseType']?.toString() ?? 'CORE',
+        isGeneralRequirement: json['isGeneralRequirement'] == true,
+        departments: (json['departments'] as List?)
+                ?.map((e) => e.toString())
+                .toList() ??
+            ['CS', 'IS', 'IT'],
+      );
 }
 
-/// 2. نموذج بيانات الطالب الأكاديمية وضوابط لائحة الساعات المعتمدة
+/// 2. نموذج سجل الطالب الأكاديمي (Student Record)
 class StudentRecord {
-  final int id; // رقم الجلوس / الكود الجامعي
+  final int id;
   final String name;
-  final String department; // رمز القسم أو GENERAL
-  final String status; // مستجد / باقي للاعادة
+  final String department;
+  final String status; // 'مستجد' | 'باقي للاعادة'
   final String levelLabel;
   final int previousEarnedHours;
   final double previousCgpa;
   final int registeredHours;
   final List<String> enrolledCourses;
-  final int consecutiveProbationCount; // عدد الإنذارات الأكاديمية المتتالية
+  final int consecutiveProbationCount;
 
   StudentRecord({
     required this.id,
@@ -81,46 +100,68 @@ class StudentRecord {
 
   double get estimatedPreviousPoints => previousEarnedHours * previousCgpa;
 
-  /// الحد الأقصى للساعات المسموح بتسجيلها للطالب حسب معدله التراكمي (لائحة الساعات المعتمدة)
+  /// الحد الأقصى للساعات المسموح بتسجيلها وفق لائحة الساعات المعتمدة
   int get maxAllowedHours {
     if (previousEarnedHours > 0 && previousCgpa < 2.0) {
-      return 14; // عبء مخفض للطلاب الواقعين تحت الإنذار الأكاديمي
+      return 14; // عبء مخفّض للطلاب الواقعين تحت الإنذار الأكاديمي
     }
-    if (previousCgpa >= 3.0) {
-      return 21; // حد أقصى موسع للمتفوقين (مرتبة الشرف)
+    if (previousEarnedHours > 0 && previousCgpa >= 3.0) {
+      return 21; // الحد الأقصى للمتفوقين
     }
-    return 18; // العبء القياسي للطالب المنتظم
+    return 18; // العبء الدراسي القياسي
   }
 
-  /// تصنيف الموقف الأكاديمي المبدئي للطالب
-  String get academicStandingLabel {
-    if (previousEarnedHours > 0 && previousCgpa < 2.0) {
-      return consecutiveProbationCount >= 2
-          ? 'إنذار أكاديمي حرج (${consecutiveProbationCount + 1})'
-          : 'إنذار أكاديمي (CGPA < 2.0)';
-    }
-    if (previousCgpa >= 3.4) return 'ممتاز (مرتبة شرف)';
-    if (previousCgpa >= 3.0) return 'جيد جداً';
-    return 'وضع أكاديمي منتظم';
-  }
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'department': department,
+        'status': status,
+        'levelLabel': levelLabel,
+        'previousEarnedHours': previousEarnedHours,
+        'previousCgpa': previousCgpa,
+        'registeredHours': registeredHours,
+        'enrolledCourses': enrolledCourses,
+        'consecutiveProbationCount': consecutiveProbationCount,
+      };
+
+  factory StudentRecord.fromJson(Map<String, dynamic> json) => StudentRecord(
+        id: (json['id'] as num?)?.toInt() ?? 0,
+        name: json['name']?.toString() ?? '',
+        department: json['department']?.toString() ?? 'CS',
+        status: json['status']?.toString() ?? 'مستجد',
+        levelLabel: json['levelLabel']?.toString() ?? '',
+        previousEarnedHours:
+            (json['previousEarnedHours'] as num?)?.toInt() ?? 0,
+        previousCgpa: (json['previousCgpa'] as num?)?.toDouble() ?? 0.0,
+        registeredHours: (json['registeredHours'] as num?)?.toInt() ?? 0,
+        enrolledCourses: (json['enrolledCourses'] as List?)
+                ?.map((e) => e.toString())
+                .toList() ??
+            [],
+        consecutiveProbationCount:
+            (json['consecutiveProbationCount'] as num?)?.toInt() ?? 0,
+      );
 }
 
-/// 3. نموذج الرصد وقواعد لائحة الساعات المعتمدة ومحرك الرأفة
+/// 3. نموذج رصد درجات الطالب في المقرر (40 أعمال سنة + 60 تحريري + قواعد الرأفة)
 class GradeEntry {
-  double? attendance5; // الحضور والغياب (5)
-  int? secretNumber; // الرقم السري المخصص لكراسة إجابة المادة
-  double? practical10; // الامتحان العملي (10)
-  double? midterm15; // اختبار منتصف الفصل - الميدترم (15)
-  double? oral10; // الاختبار الشفهي (10)
-  double? directCoursework40; // أعمال السنة المباشرة (40)
-  double? written60; // الامتحان التحريري النهائي الخام (60)
-  String? specialStatus; // 'غ' (غياب), 'عذر', 'حرمان'
+  int? secretNumber;
+  double? attendance5;
+  double? practical10;
+  double? midterm15;
+  double? oral10;
+  double? directCoursework40;
+  double? written60;
+  String? specialStatus; // 'غ' للغياب
 
   /// درجات الرأفة المضافة بقرار لجنة الكنترول (محفوظة بشكل مستقل للشفافية والرقابة)
   double graceMarksAdded;
 
   /// هل استُخدمت درجات الرأفة لجبر عتبة التحريري (30% = 18/60)؟
   bool writtenGraceApplied;
+
+  /// الطابع الزمني لآخر تعديل (بالملي ثانية) لمنع تعارض المزامنة السحابية بين الأجهزة
+  int updatedAtMs;
 
   GradeEntry({
     this.secretNumber,
@@ -133,16 +174,12 @@ class GradeEntry {
     this.specialStatus,
     this.graceMarksAdded = 0.0,
     this.writtenGraceApplied = false,
+    this.updatedAtMs = 0,
   });
 
-  double get courseworkTotal40 {
-    if (directCoursework40 != null) return directCoursework40!.clamp(0, 40);
-    final sum = (attendance5 ?? 0) +
-        (practical10 ?? 0) +
-        (midterm15 ?? 0) +
-        (oral10 ?? 0);
-    return sum.clamp(0, 40);
-  }
+  bool get isAbsent => specialStatus == 'غ';
+
+  bool get hasGraceMarks => graceMarksAdded > 0.001;
 
   bool get hasCoursework =>
       directCoursework40 != null ||
@@ -151,53 +188,55 @@ class GradeEntry {
       midterm15 != null ||
       oral10 != null;
 
-  bool get isAbsent =>
-      specialStatus == 'غ' ||
-      specialStatus == 'غياب' ||
-      specialStatus == 'Abs';
+  double get courseworkTotal40 {
+    if (directCoursework40 != null) {
+      return directCoursework40!.clamp(0, 40).toDouble();
+    }
+    final sum = (attendance5 ?? 0.0) +
+        (practical10 ?? 0.0) +
+        (midterm15 ?? 0.0) +
+        (oral10 ?? 0.0);
+    return sum.clamp(0, 40).toDouble();
+  }
 
-  bool get hasGraceMarks => graceMarksAdded > 0;
+  double get effectiveWritten60 {
+    final raw = written60 ?? 0.0;
+    if (writtenGraceApplied) {
+      return (raw + graceMarksAdded).clamp(0, 60).toDouble();
+    }
+    return raw.clamp(0, 60).toDouble();
+  }
 
-  /// المجموع النهائي من 100 شامل درجات الرأفة إن وجدت
+  double get rawTotal100 {
+    if (isAbsent) return 0.0;
+    return (courseworkTotal40 + (written60 ?? 0.0)).clamp(0, 100).toDouble();
+  }
+
   double get total100 {
-    if (isAbsent) return courseworkTotal40;
-    return (courseworkTotal40 + (written60 ?? 0) + graceMarksAdded)
-        .clamp(0, 100);
+    if (isAbsent) return 0.0;
+    return (courseworkTotal40 + (written60 ?? 0.0) + graceMarksAdded)
+        .clamp(0, 100)
+        .toDouble();
   }
 
-  /// عتبة اللائحة: الحصول على نسبة لا تقل عن 30% في التحريري (18 من 60) مع مراعاة جبر العتبة بالرأفة
+  /// شرط النجاح في التحريري: 30% من 60 درجة = 18 درجة
   bool get passedWrittenThreshold {
-    if (isAbsent) return false;
-    final effectiveWritten =
-        (written60 ?? 0) + (writtenGraceApplied ? graceMarksAdded : 0);
-    return effectiveWritten >= 18.0;
+    if (isAbsent || written60 == null) return false;
+    return effectiveWritten60 >= 18.0;
   }
 
-  /// جدول نقاط اللائحة الرسمية المعتمدة (Grade Points - 4.0 Scale)
-  double get gradePoints {
-    if (isAbsent || !passedWrittenThreshold) return 0.0;
-    final t = total100;
-    if (t >= 97) return 4.00;
-    if (t >= 93) return 4.00; // A
-    if (t >= 89) return 3.70; // A-
-    if (t >= 84) return 3.30; // B+
-    if (t >= 80) return 3.00; // B
-    if (t >= 76) return 2.70; // B-
-    if (t >= 73) return 2.30; // C+
-    if (t >= 70) return 2.00; // C
-    if (t >= 67) return 1.70; // C-
-    if (t >= 64) return 1.30; // D+
-    if (t >= 60) return 1.00; // D
-    return 0.00; // F
+  int earnedHours(int creditHours) {
+    if (isAbsent || written60 == null) return 0;
+    return (total100 >= 60.0 && passedWrittenThreshold) ? creditHours : 0;
   }
 
-  /// التقدير اللفظي والرموز المعتمدة باللائحة
+  double courseWeight(int creditHours) => gradePoints * creditHours;
+
   String get letterGrade {
     if (isAbsent) return 'Abs';
-    if (specialStatus != null && specialStatus!.isNotEmpty) {
-      return specialStatus!;
-    }
+    if (written60 == null) return '-';
     if (!passedWrittenThreshold) return 'F';
+
     final t = total100;
     if (t >= 97) return 'A+';
     if (t >= 93) return 'A';
@@ -213,51 +252,62 @@ class GradeEntry {
     return 'F';
   }
 
-  int earnedHours(int courseCreditHours) {
-    return gradePoints > 0 ? courseCreditHours : 0;
+  double get gradePoints {
+    switch (letterGrade) {
+      case 'A+':
+        return 4.0;
+      case 'A':
+        return 4.0;
+      case 'A-':
+        return 3.7;
+      case 'B+':
+        return 3.3;
+      case 'B':
+        return 3.0;
+      case 'B-':
+        return 2.7;
+      case 'C+':
+        return 2.3;
+      case 'C':
+        return 2.0;
+      case 'C-':
+        return 1.7;
+      case 'D+':
+        return 1.3;
+      case 'D':
+        return 1.0;
+      default:
+        return 0.0;
+    }
   }
 
-  double courseWeight(int courseCreditHours) {
-    if (!passedWrittenThreshold) return 0.0;
-    return gradePoints * earnedHours(courseCreditHours);
-  }
-}
+  Map<String, dynamic> toJson() => {
+        'secretNumber': secretNumber,
+        'attendance5': attendance5,
+        'practical10': practical10,
+        'midterm15': midterm15,
+        'oral10': oral10,
+        'directCoursework40': directCoursework40,
+        'written60': written60,
+        'specialStatus': specialStatus,
+        'graceMarksAdded': graceMarksAdded,
+        'writtenGraceApplied': writtenGraceApplied,
+        'updatedAtMs': updatedAtMs,
+      };
 
-/// 3-ب. نموذج حالة مرشحة للرأفة والرفع التلقائي (Mercy Simulation Candidate)
-class MercyCandidate {
-  final int studentId;
-  final String studentName;
-  final String department;
-  final String courseName;
-  final String courseCode;
-  final String rescueType;
-  final double currentTotal;
-  final double currentWritten;
-  final int requiredGraceMarks;
-  final bool applyToWrittenThreshold;
-  final String beforeGrade;
-  final String afterGrade;
-  final double beforeCgpa;
-  final double afterCgpa;
-  bool isSelected;
-
-  MercyCandidate({
-    required this.studentId,
-    required this.studentName,
-    required this.department,
-    required this.courseName,
-    required this.courseCode,
-    required this.rescueType,
-    required this.currentTotal,
-    required this.currentWritten,
-    required this.requiredGraceMarks,
-    this.applyToWrittenThreshold = false,
-    required this.beforeGrade,
-    required this.afterGrade,
-    required this.beforeCgpa,
-    required this.afterCgpa,
-    this.isSelected = true,
-  });
+  factory GradeEntry.fromJson(Map<String, dynamic> json) => GradeEntry(
+        secretNumber: (json['secretNumber'] as num?)?.toInt(),
+        attendance5: (json['attendance5'] as num?)?.toDouble(),
+        practical10: (json['practical10'] as num?)?.toDouble(),
+        midterm15: (json['midterm15'] as num?)?.toDouble(),
+        oral10: (json['oral10'] as num?)?.toDouble(),
+        directCoursework40: (json['directCoursework40'] as num?)?.toDouble(),
+        written60: (json['written60'] as num?)?.toDouble(),
+        specialStatus: json['specialStatus']?.toString(),
+        graceMarksAdded: (json['graceMarksAdded'] as num?)?.toDouble() ?? 0.0,
+        writtenGraceApplied: json['writtenGraceApplied'] == true,
+        updatedAtMs: (json['updatedAtMs'] as num?)?.toInt() ?? 0,
+      );
 }
 
 /// 4. نموذج سجل التدقيق والرقابة الأمني (Audit Trail Entry)
@@ -273,7 +323,7 @@ class AuditLogEntry {
     required this.timestamp,
     required this.action,
     required this.details,
-    this.actor = 'لجنة الكنترول',
+    required this.actor,
   });
 
   Map<String, dynamic> toJson() => {
@@ -290,6 +340,198 @@ class AuditLogEntry {
         action: json['action']?.toString() ?? '',
         details: json['details']?.toString() ?? '',
         actor: json['actor']?.toString() ?? 'لجنة الكنترول',
+      );
+}
+
+/// 4-ب. مستويات الصلاحيات الأمنية داخل الكنترول (Role-Based Access Control - RBAC)
+enum ControlRole {
+  head, // رئيس لجنة الكنترول (كافة الصلاحيات)
+  operator, // عضو رصد درجات (إدخال واستيراد فقط بدون فك شفرة أو رأفة أو تشميع)
+  auditor, // مراجع / عميد الكلية (قراءة وطباعة وفحص سجل الرقابة فقط)
+}
+
+extension ControlRoleExtension on ControlRole {
+  String get code {
+    switch (this) {
+      case ControlRole.head:
+        return 'HEAD';
+      case ControlRole.operator:
+        return 'OPERATOR';
+      case ControlRole.auditor:
+        return 'AUDITOR';
+    }
+  }
+
+  String get arabicTitle {
+    switch (this) {
+      case ControlRole.head:
+        return 'رئيس لجنة الكنترول (تحكم كامل)';
+      case ControlRole.operator:
+        return 'عضو رصد درجات (إدخال واستيراد)';
+      case ControlRole.auditor:
+        return 'مراجع / عميد الكلية (قراءة وتدقيق)';
+    }
+  }
+
+  String get shortBadge {
+    switch (this) {
+      case ControlRole.head:
+        return '👑 رئيس الكنترول';
+      case ControlRole.operator:
+        return '⌨️ عضو رصد';
+      case ControlRole.auditor:
+        return '👁️ مراجع (قراءة فقط)';
+    }
+  }
+
+  bool get canEditGrades =>
+      this == ControlRole.head || this == ControlRole.operator;
+  bool get canEditStructure => this == ControlRole.head;
+  bool get canManageSecrets => this == ControlRole.head;
+  bool get canApplyMercy => this == ControlRole.head;
+  bool get canLockOrUnlock => this == ControlRole.head;
+  bool get canManageAppeals => this == ControlRole.head;
+}
+
+/// 4-ج. نموذج طلب التظلم وإعادة الرصد بعد إعلان النتيجة (Grade Appeal Entry)
+class GradeAppealEntry {
+  final String id;
+  final String receiptNumber;
+  final int studentId;
+  final String studentName;
+  final String department;
+  final String courseName;
+  final String courseCode;
+  String status; // 'PENDING', 'APPROVED', 'REJECTED'
+
+  final double oldCoursework;
+  final double oldWritten;
+  final double oldTotal;
+  final String oldGrade;
+
+  double newCoursework;
+  double newWritten;
+  double newTotal;
+  String newGrade;
+
+  String committeeNotes;
+  final String createdAt;
+  String? resolvedAt;
+  String? resolvedBy;
+
+  GradeAppealEntry({
+    required this.id,
+    required this.receiptNumber,
+    required this.studentId,
+    required this.studentName,
+    required this.department,
+    required this.courseName,
+    required this.courseCode,
+    this.status = 'PENDING',
+    required this.oldCoursework,
+    required this.oldWritten,
+    required this.oldTotal,
+    required this.oldGrade,
+    required this.newCoursework,
+    required this.newWritten,
+    required this.newTotal,
+    required this.newGrade,
+    this.committeeNotes = '',
+    required this.createdAt,
+    this.resolvedAt,
+    this.resolvedBy,
+  });
+
+  String get statusLabel {
+    switch (status) {
+      case 'APPROVED':
+        return 'مقبول (تم تعديل الدرجة)';
+      case 'REJECTED':
+        return 'مرفوض (الدرجة مطابقة)';
+      default:
+        return 'قيد الفحص والمراجعة';
+    }
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'receiptNumber': receiptNumber,
+        'studentId': studentId,
+        'studentName': studentName,
+        'department': department,
+        'courseName': courseName,
+        'courseCode': courseCode,
+        'status': status,
+        'oldCoursework': oldCoursework,
+        'oldWritten': oldWritten,
+        'oldTotal': oldTotal,
+        'oldGrade': oldGrade,
+        'newCoursework': newCoursework,
+        'newWritten': newWritten,
+        'newTotal': newTotal,
+        'newGrade': newGrade,
+        'committeeNotes': committeeNotes,
+        'createdAt': createdAt,
+        'resolvedAt': resolvedAt,
+        'resolvedBy': resolvedBy,
+      };
+
+  factory GradeAppealEntry.fromJson(Map<String, dynamic> json) =>
+      GradeAppealEntry(
+        id: json['id']?.toString() ?? '',
+        receiptNumber: json['receiptNumber']?.toString() ?? '',
+        studentId: (json['studentId'] as num?)?.toInt() ?? 0,
+        studentName: json['studentName']?.toString() ?? '',
+        department: json['department']?.toString() ?? 'CS',
+        courseName: json['courseName']?.toString() ?? '',
+        courseCode: json['courseCode']?.toString() ?? '',
+        status: json['status']?.toString() ?? 'PENDING',
+        oldCoursework: (json['oldCoursework'] as num?)?.toDouble() ?? 0.0,
+        oldWritten: (json['oldWritten'] as num?)?.toDouble() ?? 0.0,
+        oldTotal: (json['oldTotal'] as num?)?.toDouble() ?? 0.0,
+        oldGrade: json['oldGrade']?.toString() ?? 'F',
+        newCoursework: (json['newCoursework'] as num?)?.toDouble() ?? 0.0,
+        newWritten: (json['newWritten'] as num?)?.toDouble() ?? 0.0,
+        newTotal: (json['newTotal'] as num?)?.toDouble() ?? 0.0,
+        newGrade: json['newGrade']?.toString() ?? 'F',
+        committeeNotes: json['committeeNotes']?.toString() ?? '',
+        createdAt: json['createdAt']?.toString() ?? '',
+        resolvedAt: json['resolvedAt']?.toString(),
+        resolvedBy: json['resolvedBy']?.toString(),
+      );
+}
+
+/// 4-د. نموذج القاعات والمدرجات الامتحانية (Exam Hall / Room Configuration)
+class ExamHallConfig {
+  String id;
+  String name;
+  int capacity;
+  String building;
+  String supervisorName;
+
+  ExamHallConfig({
+    required this.id,
+    required this.name,
+    this.capacity = 30,
+    this.building = 'مبنى الكلية الرئيسي',
+    this.supervisorName = 'هيئة الإشراف والملاحظة',
+  });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'capacity': capacity,
+        'building': building,
+        'supervisorName': supervisorName,
+      };
+
+  factory ExamHallConfig.fromJson(Map<String, dynamic> json) => ExamHallConfig(
+        id: json['id']?.toString() ?? 'hall_1',
+        name: json['name']?.toString() ?? 'مدرج (1)',
+        capacity: (json['capacity'] as num?)?.toInt() ?? 30,
+        building: json['building']?.toString() ?? 'مبنى الكلية الرئيسي',
+        supervisorName:
+            json['supervisorName']?.toString() ?? 'هيئة الإشراف والملاحظة',
       );
 }
 
@@ -314,12 +556,12 @@ class DepartmentConfig {
   factory DepartmentConfig.fromJson(Map<String, dynamic> json) =>
       DepartmentConfig(
         code: json['code']?.toString() ?? 'CS',
-        name: json['name']?.toString() ?? 'قسم عام',
+        name: json['name']?.toString() ?? 'علوم الحاسب',
         colorValue: (json['colorValue'] as num?)?.toInt() ?? 0xFF2563EB,
       );
 }
 
-/// 6. نموذج إعدادات المؤسسة والهيكل الأكاديمي والتوقيعات الرسمية
+/// 6. إعدادات هوية الجامعة والكلية والهيكل الأكاديمي والتشعيب والتوقيعات
 class InstitutionSettings {
   String universityNameAr;
   String universityNameEn;
@@ -333,6 +575,7 @@ class InstitutionSettings {
   bool hasSpecialization;
   int specializationStartLevel;
   List<DepartmentConfig> departments;
+  List<ExamHallConfig> examHalls;
 
   String presidentName;
   String deanName;
@@ -353,74 +596,86 @@ class InstitutionSettings {
     this.hasSpecialization = true,
     this.specializationStartLevel = 3,
     required this.departments,
+    List<ExamHallConfig>? examHalls,
     required this.presidentName,
     required this.deanName,
     required this.viceDeanName,
     required this.controlHeadName,
     required this.controlMember1Name,
     required this.controlMember2Name,
-  });
+  }) : examHalls = examHalls ??
+            [
+              ExamHallConfig(
+                id: 'hall_1',
+                name: 'مدرج (1) الرئيسي',
+                capacity: 40,
+                building: 'الدور الأرضي',
+              ),
+              ExamHallConfig(
+                id: 'hall_2',
+                name: 'مدرج (2)',
+                capacity: 40,
+                building: 'الدور الأول',
+              ),
+              ExamHallConfig(
+                id: 'hall_3',
+                name: 'معمل الحاسب المتقدم (A)',
+                capacity: 25,
+                building: 'جناح المعامل',
+              ),
+            ];
+
+  List<DepartmentConfig> get activeDepartments {
+    if (!hasSpecialization) {
+      return [
+        DepartmentConfig(code: 'GENERAL', name: 'عام', colorValue: 0xFF2563EB),
+      ];
+    }
+    return departments.isNotEmpty
+        ? departments
+        : [
+            DepartmentConfig(
+                code: 'GENERAL', name: 'عام', colorValue: 0xFF2563EB),
+          ];
+  }
+
+  ExamHallConfig getHallForCommittee(int committeeNumber) {
+    if (examHalls.isEmpty) {
+      return ExamHallConfig(id: 'default', name: 'لجنة رقم ($committeeNumber)');
+    }
+    final idx = (committeeNumber - 1).clamp(0, 999) % examHalls.length;
+    return examHalls[idx];
+  }
 
   factory InstitutionSettings.defaultSettings({
-    String levelName = 'الفرقة الثالثة',
-    int levelNum = 3,
-    bool? enableSpec,
+    String levelNameAr = 'الفرقة الثالثة',
+    int levelNumber = 3,
+    bool hasSpecialization = true,
   }) {
-    final specEnabled = enableSpec ?? (levelNum >= 3);
     return InstitutionSettings(
       universityNameAr: 'جامعة العريش',
       universityNameEn: 'Arish University',
       facultyNameAr: 'كلية الحاسبات والمعلومات',
       facultyNameEn: 'Faculty of Computers & Information',
-      universityLogoBase64: null,
-      facultyLogoBase64: null,
-      levelNameAr: levelName,
-      levelNumber: levelNum,
-      hasSpecialization: specEnabled,
+      levelNameAr: levelNameAr,
+      levelNumber: levelNumber,
+      hasSpecialization: hasSpecialization,
       specializationStartLevel: 3,
-      departments: specEnabled
-          ? [
-              DepartmentConfig(
-                  code: 'CS', name: 'علوم الحاسب', colorValue: 0xFF2563EB),
-              DepartmentConfig(
-                  code: 'IS', name: 'نظم المعلومات', colorValue: 0xFF0D9488),
-              DepartmentConfig(
-                  code: 'IT',
-                  name: 'تكنولوجيا المعلومات',
-                  colorValue: 0xFFD97706),
-            ]
-          : [
-              DepartmentConfig(
-                  code: 'GENERAL', name: 'شعبة عامة', colorValue: 0xFF2563EB),
-            ],
-      presidentName: 'أ.د/ حسن عبدالمنعم الدمرداش',
-      deanName: 'أ.د/ أحمد سلمي أرناؤوط',
-      viceDeanName: 'أ.م.د/ محمد أحمد شمس',
-      controlHeadName: 'د/ جابر حسن السيد',
-      controlMember1Name: 'د/ أحمد سعيد المسلماني',
-      controlMember2Name: 'د/ محمد مهدي الشربيني',
-    );
-  }
-
-  List<DepartmentConfig> get activeDepartments {
-    if (!hasSpecialization || departments.isEmpty) {
-      return [
+      departments: [
         DepartmentConfig(
-          code: 'GENERAL',
-          name: 'عام (بدون تشعيب)',
-          colorValue: 0xFF2563EB,
-        ),
-      ];
-    }
-    return departments;
-  }
-
-  String getDepartmentDisplayName(String code) {
-    if (code == 'ALL') return 'كل الشعب';
-    if (code == 'GENERAL') return 'عام (بدون تشعيب)';
-    final found = departments.where((d) => d.code == code);
-    if (found.isNotEmpty) return '${found.first.name} ($code)';
-    return code;
+            code: 'CS', name: 'علوم الحاسب', colorValue: 0xFF2563EB),
+        DepartmentConfig(
+            code: 'IS', name: 'نظم المعلومات', colorValue: 0xFF0D9488),
+        DepartmentConfig(
+            code: 'IT', name: 'تكنولوجيا المعلومات', colorValue: 0xFFD97706),
+      ],
+      presidentName: 'أ.د/ حسن عبدالمنعم الدمرداش',
+      deanName: 'أ.د/ عميد الكلية',
+      viceDeanName: 'أ.د/ وكيل الكلية لشئون التعليم والطلاب',
+      controlHeadName: 'د/ رئيس لجنة الكنترول',
+      controlMember1Name: 'م.م/ عضو الكنترول الأول',
+      controlMember2Name: 'م/ عضو الكنترول الثاني',
+    );
   }
 
   Map<String, dynamic> toJson() => {
@@ -435,6 +690,7 @@ class InstitutionSettings {
         'hasSpecialization': hasSpecialization,
         'specializationStartLevel': specializationStartLevel,
         'departments': departments.map((d) => d.toJson()).toList(),
+        'examHalls': examHalls.map((h) => h.toJson()).toList(),
         'presidentName': presidentName,
         'deanName': deanName,
         'viceDeanName': viceDeanName,
@@ -457,6 +713,11 @@ class InstitutionSettings {
               code: 'IT', name: 'تكنولوجيا المعلومات', colorValue: 0xFFD97706),
         ];
 
+    final parsedHalls = (json['examHalls'] as List?)
+        ?.map((e) =>
+            ExamHallConfig.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList();
+
     return InstitutionSettings(
       universityNameAr: json['universityNameAr']?.toString() ?? 'جامعة العريش',
       universityNameEn:
@@ -473,22 +734,58 @@ class InstitutionSettings {
       specializationStartLevel:
           (json['specializationStartLevel'] as num?)?.toInt() ?? 3,
       departments: parsedDepts,
+      examHalls: parsedHalls,
       presidentName:
           json['presidentName']?.toString() ?? 'أ.د/ حسن عبدالمنعم الدمرداش',
-      deanName: json['deanName']?.toString() ?? 'أ.د/ أحمد سلمي أرناؤوط',
-      viceDeanName:
-          json['viceDeanName']?.toString() ?? 'أ.م.د/ محمد أحمد شمس',
+      deanName: json['deanName']?.toString() ?? 'أ.د/ عميد الكلية',
+      viceDeanName: json['viceDeanName']?.toString() ??
+          'أ.د/ وكيل الكلية لشئون التعليم والطلاب',
       controlHeadName:
-          json['controlHeadName']?.toString() ?? 'د/ جابر حسن السيد',
+          json['controlHeadName']?.toString() ?? 'د/ رئيس لجنة الكنترول',
       controlMember1Name:
-          json['controlMember1Name']?.toString() ?? 'د/ أحمد سعيد المسلماني',
+          json['controlMember1Name']?.toString() ?? 'م.م/ عضو الكنترول الأول',
       controlMember2Name:
-          json['controlMember2Name']?.toString() ?? 'د/ محمد مهدي الشربيني',
+          json['controlMember2Name']?.toString() ?? 'م/ عضو الكنترول الثاني',
     );
   }
 }
 
-/// 7. نموذج حساب/ملف كنترول مستقل
+/// 6-ب. نموذج حالة مرشح قواعد الرأفة والرفع التلقائي الذكي (Mercy & Grace Candidate)
+class MercyCandidate {
+  final int studentId;
+  final String studentName;
+  final String department;
+  final String courseName;
+  final int requiredGraceMarks;
+  final bool applyToWrittenThreshold;
+  final String rescueType;
+  final double currentTotal;
+  final double currentWritten;
+  final String beforeGrade;
+  final String afterGrade;
+  final double beforeCgpa;
+  final double afterCgpa;
+  bool isSelected;
+
+  MercyCandidate({
+    required this.studentId,
+    required this.studentName,
+    required this.department,
+    required this.courseName,
+    required this.requiredGraceMarks,
+    required this.applyToWrittenThreshold,
+    required this.rescueType,
+    required this.currentTotal,
+    required this.currentWritten,
+    required this.beforeGrade,
+    required this.afterGrade,
+    required this.beforeCgpa,
+    required this.afterCgpa,
+    this.isSelected = true,
+  });
+}
+
+/// 7. نموذج حساب/ملف كنترول مستقل مع دعم تعدد الأدوار (RBAC)
 class ControlProfile {
   String id;
   String title;
@@ -496,6 +793,10 @@ class ControlProfile {
   int levelNumber;
   String username;
   String pin;
+  String operatorUsername;
+  String operatorPin;
+  String auditorUsername;
+  String auditorPin;
   String storageKey;
   String createdAt;
   bool useSeedData;
@@ -507,6 +808,10 @@ class ControlProfile {
     this.levelNumber = 3,
     required this.username,
     required this.pin,
+    this.operatorUsername = 'entry',
+    this.operatorPin = '1111',
+    this.auditorUsername = 'dean',
+    this.auditorPin = '0000',
     required this.storageKey,
     required this.createdAt,
     this.useSeedData = false,
@@ -519,6 +824,10 @@ class ControlProfile {
         'levelNumber': levelNumber,
         'username': username,
         'pin': pin,
+        'operatorUsername': operatorUsername,
+        'operatorPin': operatorPin,
+        'auditorUsername': auditorUsername,
+        'auditorPin': auditorPin,
         'storageKey': storageKey,
         'createdAt': createdAt,
         'useSeedData': useSeedData,
@@ -531,6 +840,10 @@ class ControlProfile {
         levelNumber: (json['levelNumber'] as num?)?.toInt() ?? 3,
         username: json['username']?.toString() ?? 'admin',
         pin: json['pin']?.toString() ?? '2026',
+        operatorUsername: json['operatorUsername']?.toString() ?? 'entry',
+        operatorPin: json['operatorPin']?.toString() ?? '1111',
+        auditorUsername: json['auditorUsername']?.toString() ?? 'dean',
+        auditorPin: json['auditorPin']?.toString() ?? '0000',
         storageKey: json['storageKey']?.toString() ?? 'arish_control_db_state',
         createdAt: json['createdAt']?.toString() ?? '2026/01/01',
         useSeedData: json['useSeedData'] == true,

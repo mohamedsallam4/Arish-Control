@@ -1,64 +1,83 @@
 // lib/services/database_service.dart
 import 'dart:convert';
 import 'dart:math';
-import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/control_models.dart';
 import '../data/seed_level3_data.dart';
 import 'storage_helper.dart';
-import 'report_service.dart';
+import 'file_download_helper.dart';
 import 'supabase_service.dart';
 
-/// كلاس إدارة وتخزين بيانات الكنترول المتعدد ومحركات الساعات المعتمدة والرأفة والتدقيق
 class DatabaseService {
-  static const String _profilesIndexKey = 'arish_control_profiles_v2';
-  static const String _activeProfileIdKey = 'arish_control_active_profile_id_v2';
+  static const String _profilesIndexKey = 'arish_control_profiles_index_v1';
+  static const String _activeProfileIdKey = 'arish_control_active_profile_id_v1';
 
   static List<ControlProfile> _profiles = [];
   static ControlProfile? _activeProfile;
+  static ControlRole _activeRole = ControlRole.head;
   static String _storageKey = 'arish_control_db_state';
 
   static InstitutionSettings _settings = InstitutionSettings.defaultSettings();
   static List<CourseMetadata> _courses = [];
   static List<StudentRecord> _students = [];
   static Map<String, Map<int, GradeEntry>> _gradesMap = {};
+  static List<GradeAppealEntry> _appeals = [];
 
   static String _academicYear = '2025/2026';
   static String _semesterName = 'الفصل الدراسي الأول (الخريف)';
 
-  // ==================== حالة التشميع وسجل التدقيق ====================
   static bool _isResultLocked = false;
   static String? _lockedAt;
   static String? _lockedBy;
   static String? _lockReason;
   static List<AuditLogEntry> _auditLogs = [];
 
-  static bool _isInitialized = false;
+  // ==================== Getters ====================
+  static String get academicYear => _academicYear;
+  static String get semesterName => _semesterName;
+  static InstitutionSettings get settings => _settings;
+  static List<ControlProfile> getControlProfiles() =>
+      List.unmodifiable(_profiles);
+  static ControlProfile? get activeProfile => _activeProfile;
+  static ControlRole get activeRole => _activeRole;
+  static bool get isResultLocked => _isResultLocked;
+  static String? get lockedAt => _lockedAt;
+  static String? get lockedBy => _lockedBy;
+  static String? get lockReason => _lockReason;
 
-  /// تهيئة فهرس حسابات الكنترول واسترجاع آخر جلسة نشطة إن وجدت
+  static int get activeMercyGrantsCount {
+    int count = 0;
+    _gradesMap.forEach((_, grades) {
+      grades.forEach((_, g) {
+        if (g.hasGraceMarks || g.writtenGraceApplied) count++;
+      });
+    });
+    return count;
+  }
+
+  // ==================== التهيئة وإدارة الكنترولات ====================
   static Future<void> initializeDatabase() async {
-    if (_isInitialized) return;
-
     try {
       final prefs = await SharedPreferences.getInstance();
-      final rawProfiles =
+      final rawIndex =
           prefs.getString(_profilesIndexKey) ?? retrieveData(_profilesIndexKey);
-      if (rawProfiles != null && rawProfiles.isNotEmpty) {
-        final decoded = jsonDecode(rawProfiles) as List;
-        _profiles = decoded
-            .map((e) =>
-                ControlProfile.fromJson(Map<String, dynamic>.from(e as Map)))
-            .toList();
+
+      if (rawIndex != null && rawIndex.isNotEmpty) {
+        final decoded = jsonDecode(rawIndex);
+        if (decoded is List) {
+          _profiles = decoded
+              .map((e) =>
+                  ControlProfile.fromJson(Map<String, dynamic>.from(e as Map)))
+              .toList();
+        }
       }
-    } catch (e) {
-      debugPrint('Profiles index load error: $e');
-    }
+    } catch (_) {}
 
     if (_profiles.isEmpty) {
       _profiles = [
         ControlProfile(
-          id: 'level_3_control',
+          id: 'level_3_default',
           title: 'كنترول الفرقة الثالثة',
           levelName: 'الفرقة الثالثة',
           levelNumber: 3,
@@ -69,7 +88,7 @@ class DatabaseService {
           useSeedData: true,
         ),
         ControlProfile(
-          id: 'level_1_control',
+          id: 'level_1_default',
           title: 'كنترول الفرقة الأولى',
           levelName: 'الفرقة الأولى',
           levelNumber: 1,
@@ -80,7 +99,7 @@ class DatabaseService {
           useSeedData: false,
         ),
         ControlProfile(
-          id: 'level_2_control',
+          id: 'level_2_default',
           title: 'كنترول الفرقة الثانية',
           levelName: 'الفرقة الثانية',
           levelNumber: 2,
@@ -91,8 +110,8 @@ class DatabaseService {
           useSeedData: false,
         ),
         ControlProfile(
-          id: 'level_4_control',
-          title: 'كنترول الفرقة الرابعة (البكالوريوس)',
+          id: 'level_4_default',
+          title: 'كنترول الفرقة الرابعة',
           levelName: 'الفرقة الرابعة',
           levelNumber: 4,
           username: 'level4',
@@ -103,66 +122,101 @@ class DatabaseService {
         ),
       ];
       await _saveProfilesIndex();
+    } else if (_deduplicateProfiles()) {
+      await _saveProfilesIndex();
     }
 
-    final defaultProf = _profiles.first;
-    await _loadProfileStorage(defaultProf);
-    _isInitialized = true;
+    _activeProfile = _profiles.first;
+    await _loadProfileStorage(_activeProfile!);
+  }
+
+  /// إزالة أي حسابات كنترول مكررة تشترك في نفس storageKey أو id مع الحفاظ على الحسابات المخصصة
+  static bool _deduplicateProfiles() {
+    final int beforeCount = _profiles.length;
+    final Map<String, ControlProfile> uniqueByKey = {};
+
+    for (final p in _profiles) {
+      final key = p.storageKey.trim().isNotEmpty ? p.storageKey.trim() : p.id;
+      if (!uniqueByKey.containsKey(key)) {
+        uniqueByKey[key] = p;
+      } else {
+        final existing = uniqueByKey[key]!;
+        // تفضيل المعرّف القياسي المعتمد (*_default) لتوحيد الربط مع بوابة الطلاب
+        if (!existing.id.endsWith('_default') && p.id.endsWith('_default')) {
+          uniqueByKey[key] = p;
+        }
+      }
+    }
+
+    _profiles = uniqueByKey.values.toList();
+    return _profiles.length != beforeCount;
   }
 
   static Future<void> _saveProfilesIndex() async {
     try {
-      final raw = jsonEncode(_profiles.map((p) => p.toJson()).toList());
+      final encoded = jsonEncode(_profiles.map((p) => p.toJson()).toList());
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_profilesIndexKey, raw);
-      persistData(_profilesIndexKey, raw);
-    } catch (e) {
-      debugPrint('Error saving profiles index: $e');
-    }
+      await prefs.setString(_profilesIndexKey, encoded);
+      persistData(_profilesIndexKey, encoded);
+    } catch (_) {}
   }
 
-  /// دمج حسابات الكنترول القادمة من Supabase مع القائمة المحلية
-  static Future<void> mergeRemoteProfiles(
-      List<ControlProfile> remoteProfiles) async {
+  static Future<void> importCloudProfiles(
+      List<ControlProfile> cloudProfiles) async {
     bool changed = false;
-    for (final rp in remoteProfiles) {
-      final idx = _profiles.indexWhere((p) => p.id == rp.id);
-      if (idx == -1) {
-        _profiles.add(rp);
-        changed = true;
-      } else {
-        _profiles[idx] = rp;
+    for (final cp in cloudProfiles) {
+      if (cp.id.isEmpty) continue;
+      final sameIdIdx = _profiles.indexWhere((p) => p.id == cp.id);
+      final sameStorageIdx = cp.storageKey.trim().isNotEmpty
+          ? _profiles.indexWhere((p) => p.storageKey == cp.storageKey)
+          : -1;
+
+      if (sameIdIdx == -1 && sameStorageIdx == -1) {
+        _profiles.add(cp);
         changed = true;
       }
+    }
+    if (_deduplicateProfiles()) {
+      changed = true;
     }
     if (changed) {
       await _saveProfilesIndex();
     }
   }
 
-  // ==================== إدارة تسجيل الدخول وتعدد الكنترولات ====================
-
-  static List<ControlProfile> getControlProfiles() =>
-      List.unmodifiable(_profiles);
-
-  static ControlProfile? get activeProfile => _activeProfile;
-
   static Future<bool> loginToControl({
     required String profileId,
     required String username,
     required String pin,
+    ControlRole role = ControlRole.head,
   }) async {
     final idx = _profiles.indexWhere((p) => p.id == profileId);
     if (idx == -1) return false;
     final profile = _profiles[idx];
 
-    if (profile.username.trim().toLowerCase() !=
-            username.trim().toLowerCase() ||
-        profile.pin.trim() != pin.trim()) {
-      return false;
+    final cleanUser = username.trim().toLowerCase();
+    final cleanPin = pin.trim();
+
+    bool valid = false;
+    switch (role) {
+      case ControlRole.head:
+        valid = profile.username.trim().toLowerCase() == cleanUser &&
+            profile.pin.trim() == cleanPin;
+        break;
+      case ControlRole.operator:
+        valid = profile.operatorUsername.trim().toLowerCase() == cleanUser &&
+            profile.operatorPin.trim() == cleanPin;
+        break;
+      case ControlRole.auditor:
+        valid = profile.auditorUsername.trim().toLowerCase() == cleanUser &&
+            profile.auditorPin.trim() == cleanPin;
+        break;
     }
 
+    if (!valid) return false;
+
     _activeProfile = profile;
+    _activeRole = role;
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_activeProfileIdKey, profile.id);
@@ -170,16 +224,15 @@ class DatabaseService {
 
     await _loadProfileStorage(profile);
 
-    // إذا كان Supabase متصلاً، نجلب أحدث نسخة سحابية لهذه الفرقة تلقائياً
     if (SupabaseService.isConnected && SupabaseService.autoSyncEnabled) {
       await SupabaseService.pullActiveControlState();
     }
 
     logAudit(
-      action: '🔑 تسجيل دخول للكنترول',
+      action: '🔑 تسجيل دخول (${role.shortBadge})',
       details:
-          'تم الدخول إلى [${profile.title}] (${_settings.levelNameAr}) بالمستخدم: ${profile.username}',
-      actor: profile.username,
+          'تم الدخول إلى [${profile.title}] (${_settings.levelNameAr}) بصفة: ${role.arabicTitle} | المستخدم: $username',
+      actor: '$username (${role.code})',
     );
     return true;
   }
@@ -191,99 +244,99 @@ class DatabaseService {
     required bool hasSpecialization,
     required String username,
     required String pin,
-    bool copyCurrentInstitutionBrand = true,
   }) async {
     final now = DateTime.now();
     final id = 'ctrl_${now.millisecondsSinceEpoch}';
     final storageKey = 'arish_control_db_$id';
-    final createdStr =
+    final dateStr =
         '${now.year}/${now.month.toString().padLeft(2, '0')}/${now.day.toString().padLeft(2, '0')}';
 
-    final newProfile = ControlProfile(
+    final profile = ControlProfile(
       id: id,
-      title: title.trim(),
-      levelName: levelName.trim(),
+      title: title,
+      levelName: levelName,
       levelNumber: levelNumber,
-      username: username.trim(),
-      pin: pin.trim(),
+      username: username,
+      pin: pin,
       storageKey: storageKey,
-      createdAt: createdStr,
+      createdAt: dateStr,
       useSeedData: false,
     );
 
-    final prevSettings = _settings;
-    final newSettings = InstitutionSettings.defaultSettings(
-      levelName: levelName.trim(),
-      levelNum: levelNumber,
-      enableSpec: hasSpecialization,
-    );
-
-    if (copyCurrentInstitutionBrand) {
-      newSettings.universityNameAr = prevSettings.universityNameAr;
-      newSettings.universityNameEn = prevSettings.universityNameEn;
-      newSettings.facultyNameAr = prevSettings.facultyNameAr;
-      newSettings.facultyNameEn = prevSettings.facultyNameEn;
-      newSettings.universityLogoBase64 = prevSettings.universityLogoBase64;
-      newSettings.facultyLogoBase64 = prevSettings.facultyLogoBase64;
-      newSettings.presidentName = prevSettings.presidentName;
-      newSettings.deanName = prevSettings.deanName;
-      newSettings.viceDeanName = prevSettings.viceDeanName;
-      newSettings.controlHeadName = prevSettings.controlHeadName;
-      newSettings.controlMember1Name = prevSettings.controlMember1Name;
-      newSettings.controlMember2Name = prevSettings.controlMember2Name;
-      if (hasSpecialization && prevSettings.departments.isNotEmpty) {
-        newSettings.departments = prevSettings.departments
-            .map((d) => DepartmentConfig(
-                code: d.code, name: d.name, colorValue: d.colorValue))
-            .toList();
-      }
-    }
-
-    _profiles.add(newProfile);
+    _profiles.add(profile);
     await _saveProfilesIndex();
 
-    _activeProfile = newProfile;
-    _storageKey = storageKey;
-    _settings = newSettings;
-    _courses = [];
-    _students = [];
-    _gradesMap = {};
-    _isResultLocked = false;
-    _lockedAt = null;
-    _lockedBy = null;
-    _lockReason = null;
-    _auditLogs = [];
+    final initSettings = InstitutionSettings.defaultSettings(
+      levelNameAr: levelName,
+      levelNumber: levelNumber,
+      hasSpecialization: hasSpecialization,
+    );
+    final initPayload = {
+      'academicYear': _academicYear,
+      'semesterName': _semesterName,
+      'settings': initSettings.toJson(),
+      'students': [],
+      'courses': [],
+      'grades': {},
+      'auditLogs': [],
+      'appeals': [],
+    };
+    final jsonStr = jsonEncode(initPayload);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(storageKey, jsonStr);
+    } catch (_) {}
+    persistData(storageKey, jsonStr);
 
-    await _autoSave();
     if (SupabaseService.isConnected) {
       await SupabaseService.syncControlProfiles();
     }
-    return newProfile;
+
+    return profile;
   }
 
   static Future<void> updateActiveProfileCredentials({
     required String newTitle,
     required String newUsername,
     required String newPin,
+    String? newOperatorUser,
+    String? newOperatorPin,
+    String? newAuditorUser,
+    String? newAuditorPin,
   }) async {
-    if (_activeProfile == null) return;
+    if (_activeProfile == null || _activeRole != ControlRole.head) return;
     _activeProfile!.title = newTitle.trim();
     _activeProfile!.username = newUsername.trim();
     if (newPin.trim().isNotEmpty) {
       _activeProfile!.pin = newPin.trim();
     }
+    if (newOperatorUser != null && newOperatorUser.trim().isNotEmpty) {
+      _activeProfile!.operatorUsername = newOperatorUser.trim();
+    }
+    if (newOperatorPin != null && newOperatorPin.trim().isNotEmpty) {
+      _activeProfile!.operatorPin = newOperatorPin.trim();
+    }
+    if (newAuditorUser != null && newAuditorUser.trim().isNotEmpty) {
+      _activeProfile!.auditorUsername = newAuditorUser.trim();
+    }
+    if (newAuditorPin != null && newAuditorPin.trim().isNotEmpty) {
+      _activeProfile!.auditorPin = newAuditorPin.trim();
+    }
+
     final idx = _profiles.indexWhere((p) => p.id == _activeProfile!.id);
     if (idx != -1) {
       _profiles[idx] = _activeProfile!;
     }
     await _saveProfilesIndex();
+
     if (SupabaseService.isConnected) {
       await SupabaseService.syncControlProfiles();
     }
+
     logAudit(
-      action: 'تحديث بيانات الدخول',
+      action: 'تحديث بيانات الدخول والصلاحيات',
       details:
-          'تم تحديث بيانات حساب الكنترول [${_activeProfile!.title}] (المستخدم: ${_activeProfile!.username})',
+          'تم تحديث بيانات حساب الكنترول [${_activeProfile!.title}] والأدوار الوظيفية',
     );
   }
 
@@ -294,94 +347,58 @@ class DatabaseService {
     _lockedBy = null;
     _lockReason = null;
     _auditLogs = [];
+    _appeals = [];
 
+    String? raw;
     try {
       final prefs = await SharedPreferences.getInstance();
-      final savedJson =
-          prefs.getString(_storageKey) ?? retrieveData(_storageKey);
-      if (savedJson != null && savedJson.isNotEmpty) {
-        _restoreFromJson(savedJson);
-        return;
-      }
-    } catch (e) {
-      debugPrint('Profile storage load error: $e');
+      raw = prefs.getString(_storageKey);
+    } catch (_) {}
+    raw ??= retrieveData(_storageKey);
+
+    if (raw != null && raw.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          _applyPayloadMap(Map<String, dynamic>.from(decoded));
+          return;
+        }
+      } catch (_) {}
     }
 
+    // تهيئة افتراضية في حالة عدم وجود تخزين سابق
     _settings = InstitutionSettings.defaultSettings(
-      levelName: profile.levelName,
-      levelNum: profile.levelNumber,
-      enableSpec: profile.levelNumber >= 3,
+      levelNameAr: profile.levelName,
+      levelNumber: profile.levelNumber,
+      hasSpecialization: profile.levelNumber >= 3,
     );
 
     if (profile.useSeedData) {
-      _courses = List.from(SeedLevel3Data.initialCourses);
-      _students = List.from(SeedLevel3Data.initialStudents);
+      _courses = List<CourseMetadata>.from(SeedLevel3Data.initialCourses);
+      _students = List<StudentRecord>.from(SeedLevel3Data.initialStudents);
     } else {
       _courses = [];
       _students = [];
     }
-
     _gradesMap = {};
-    for (final c in _courses) {
-      _gradesMap[c.name] = {};
-    }
-
-    await _saveLocalOnly();
+    _autoSave();
   }
 
-  // ==================== محرك الحفظ التلقائي المحلي والسحابي ====================
-
-  static Future<void> _saveLocalOnly() async {
-    try {
-      final jsonString = getBackupJsonString(_academicYear, _semesterName);
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_storageKey, jsonString);
-      persistData(_storageKey, jsonString);
-    } catch (e) {
-      debugPrint('Error saving local database state: $e');
-    }
-  }
-
-  static Future<void> _autoSave() async {
-    await _saveLocalOnly();
-    SupabaseService.notifyLocalDataChanged();
-  }
-
-  /// استقبال وتطبيق التحديثات القادمة من سحابة Supabase دون إعادة إرسالها للسحابة
-  static Future<void> applyRemoteStateFromCloud(
-      Map<String, dynamic> payloadMap) async {
-    try {
-      final rawJson = jsonEncode(payloadMap);
-      _restoreFromJson(rawJson);
-      await _saveLocalOnly();
-    } catch (e) {
-      debugPrint('Error applying remote cloud state: $e');
-    }
-  }
-
-  static void _restoreFromJson(String rawJson) {
-    final Map<String, dynamic> data = jsonDecode(rawJson);
-
-    if (data['academicYear'] != null) _academicYear = data['academicYear'];
-    if (data['semesterName'] != null) _semesterName = data['semesterName'];
-
-    if (data['institutionSettings'] != null &&
-        data['institutionSettings'] is Map) {
-      _settings = InstitutionSettings.fromJson(
-          Map<String, dynamic>.from(data['institutionSettings'] as Map));
-    } else {
-      _settings = InstitutionSettings.defaultSettings(
-        levelName: _activeProfile?.levelName ?? 'الفرقة الثالثة',
-        levelNum: _activeProfile?.levelNumber ?? 3,
-      );
-    }
-
+  static void _applyPayloadMap(Map<String, dynamic> data) {
+    _academicYear = data['academicYear']?.toString() ?? '2025/2026';
+    _semesterName =
+        data['semesterName']?.toString() ?? 'الفصل الدراسي الأول (الخريف)';
     _isResultLocked = data['isResultLocked'] == true;
     _lockedAt = data['lockedAt']?.toString();
     _lockedBy = data['lockedBy']?.toString();
     _lockReason = data['lockReason']?.toString();
 
-    if (data['auditLogs'] != null && data['auditLogs'] is List) {
+    if (data['settings'] is Map) {
+      _settings = InstitutionSettings.fromJson(
+          Map<String, dynamic>.from(data['settings'] as Map));
+    }
+
+    if (data['auditLogs'] is List) {
       _auditLogs = (data['auditLogs'] as List)
           .map((e) =>
               AuditLogEntry.fromJson(Map<String, dynamic>.from(e as Map)))
@@ -390,85 +407,87 @@ class DatabaseService {
       _auditLogs = [];
     }
 
-    if (data['courses'] != null) {
+    if (data['appeals'] is List) {
+      _appeals = (data['appeals'] as List)
+          .map((e) =>
+              GradeAppealEntry.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList();
+    } else {
+      _appeals = [];
+    }
+
+    if (data['courses'] is List) {
       _courses = (data['courses'] as List)
-          .map((m) => CourseMetadata(
-                id: m['id'] ?? '',
-                name: m['name'] ?? '',
-                code: m['code'] ?? '',
-                creditHours: m['creditHours'] ?? 3,
-                instructor: m['instructor'] ?? '',
-                examDate: m['examDate'] ?? '2026 / 01 / 15',
-                courseType: m['courseType'] ??
-                    ((m['isGeneralRequirement'] == true) ? 'GENERAL' : 'CORE'),
-                isGeneralRequirement: m['isGeneralRequirement'] ?? false,
-                departments: List<String>.from(m['departments'] ?? []),
-              ))
+          .map((e) =>
+              CourseMetadata.fromJson(Map<String, dynamic>.from(e as Map)))
           .toList();
     } else {
       _courses = [];
     }
 
-    if (data['students'] != null) {
+    if (data['students'] is List) {
       _students = (data['students'] as List)
-          .map((m) => StudentRecord(
-                id: m['id'],
-                name: m['name'] ?? '',
-                department: m['department'] ?? 'CS',
-                status: m['status'] ?? 'مستجد',
-                levelLabel: m['levelLabel'] ?? '',
-                previousEarnedHours: m['previousEarnedHours'] ?? 76,
-                previousCgpa: (m['previousCgpa'] as num?)?.toDouble() ?? 2.0,
-                registeredHours: m['registeredHours'] ?? 0,
-                enrolledCourses: List<String>.from(m['enrolledCourses'] ?? []),
-                consecutiveProbationCount:
-                    (m['consecutiveProbationCount'] as num?)?.toInt() ?? 0,
-              ))
+          .map((e) =>
+              StudentRecord.fromJson(Map<String, dynamic>.from(e as Map)))
           .toList();
     } else {
       _students = [];
     }
 
     _gradesMap = {};
-    for (final c in _courses) {
-      _gradesMap[c.name] = {};
-    }
-
-    if (data['grades'] != null) {
-      final gradesJson = data['grades'] as Map<String, dynamic>;
-      gradesJson.forEach((cName, gradesObj) {
-        final courseMap = _gradesMap.putIfAbsent(cName, () => {});
-        if (gradesObj is Map) {
-          gradesObj.forEach((sidStr, gObj) {
-            final sid = int.tryParse(sidStr.toString());
-            if (sid != null && gObj is Map) {
-              courseMap[sid] = GradeEntry(
-                secretNumber: gObj['secretNumber'] as int?,
-                attendance5: (gObj['attendance5'] as num?)?.toDouble(),
-                practical10: (gObj['practical10'] as num?)?.toDouble(),
-                midterm15: (gObj['midterm15'] as num?)?.toDouble(),
-                oral10: (gObj['oral10'] as num?)?.toDouble(),
-                written60: (gObj['written60'] as num?)?.toDouble(),
-                specialStatus: gObj['specialStatus']?.toString(),
-                directCoursework40:
-                    (gObj['directCoursework40'] as num?)?.toDouble(),
-                graceMarksAdded:
-                    (gObj['graceMarksAdded'] as num?)?.toDouble() ?? 0.0,
-                writtenGraceApplied: gObj['writtenGraceApplied'] == true,
-              );
+    if (data['grades'] is Map) {
+      (data['grades'] as Map).forEach((courseName, studentGradesMap) {
+        if (studentGradesMap is Map) {
+          final Map<int, GradeEntry> parsedCourseGrades = {};
+          studentGradesMap.forEach((sidKey, gVal) {
+            final sid = int.tryParse(sidKey.toString());
+            if (sid != null && gVal is Map) {
+              parsedCourseGrades[sid] = GradeEntry.fromJson(
+                  Map<String, dynamic>.from(gVal));
             }
           });
+          _gradesMap[courseName.toString()] = parsedCourseGrades;
         }
       });
     }
   }
 
+  static Future<void> applyRemoteStateFromCloud(
+      Map<String, dynamic> payload) async {
+    _applyPayloadMap(payload);
+    final jsonStr = jsonEncode(
+        buildExportPayloadMap(_academicYear, _semesterName));
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_storageKey, jsonStr);
+    } catch (_) {}
+    persistData(_storageKey, jsonStr);
+  }
+
   // ==================== قراءة البيانات (Getters) ====================
+  static List<CourseMetadata> getCourses() => List.unmodifiable(_courses);
 
-  static InstitutionSettings get settings => _settings;
+  static List<StudentRecord> getStudents({String department = 'ALL'}) {
+    if (department == 'ALL' || !_settings.hasSpecialization) {
+      return List.unmodifiable(_students);
+    }
+    return _students.where((s) => s.department == department).toList();
+  }
 
+  static Map<String, Map<int, GradeEntry>> getAllGradesMap() => _gradesMap;
+
+  static Map<int, GradeEntry> getGradesForCourse(String courseName) {
+    return _gradesMap.putIfAbsent(courseName, () => {});
+  }
+
+  static List<AuditLogEntry> getAuditLogs() => List.unmodifiable(_auditLogs);
+
+  static List<GradeAppealEntry> getAppeals() => List.unmodifiable(_appeals);
+
+  // ==================== تحديث إعدادات المؤسسة ====================
   static Future<void> updateInstitutionSettings(
       InstitutionSettings newSettings) async {
+    if (!_activeRole.canEditStructure) return;
     _settings = newSettings;
     if (_activeProfile != null) {
       _activeProfile!.levelName = newSettings.levelNameAr;
@@ -476,120 +495,93 @@ class DatabaseService {
       await _saveProfilesIndex();
     }
     logAudit(
-      action: '⚙️ تحديث إعدادات المؤسسة والهيكل',
+      action: '🏛️ تحديث إعدادات المؤسسة والهيكل',
       details:
-          'تحديث إعدادات [${newSettings.universityNameAr} - ${newSettings.facultyNameAr}] | الفرقة: ${newSettings.levelNameAr} | التشعيب: ${newSettings.hasSpecialization ? "مفعل (${newSettings.departments.length} أقسام)" : "غير مفعل"}',
+          'تم تحديث هوية [${newSettings.universityNameAr} - ${newSettings.facultyNameAr}] والفرقة [${newSettings.levelNameAr}]',
     );
-    await _autoSave();
+    _autoSave();
   }
 
-  static String get academicYear => _academicYear;
-  static String get semesterName => _semesterName;
-
-  static bool get isResultLocked => _isResultLocked;
-  static String? get lockedAt => _lockedAt;
-  static String? get lockedBy => _lockedBy;
-  static String? get lockReason => _lockReason;
-  static List<AuditLogEntry> getAuditLogs() => List.unmodifiable(_auditLogs);
-
-  static List<CourseMetadata> getCourses() =>
-      List<CourseMetadata>.from(_courses);
-
-  static List<StudentRecord> getStudents({String department = 'ALL'}) {
-    if (department == 'ALL') {
-      return List<StudentRecord>.from(_students);
-    }
-    return _students.where((s) => s.department == department).toList();
-  }
-
-  static Map<int, GradeEntry> getGradesForCourse(String courseName) {
-    return _gradesMap.putIfAbsent(courseName, () => {});
-  }
-
-  static Map<String, Map<int, GradeEntry>> getAllGradesMap() => _gradesMap;
-
-  // ==================== محرك الحساب الأكاديمي الحي لكل طالب ====================
-
+  // ==================== محرك حساب المعدل الفصلي والتراكمي الحي ====================
   static ({
-    double semWeights,
-    int semRegHoursGpa,
-    int semEarnedHours,
     double semGpa,
-    int totalCumEarned,
+    int semEarnedHours,
+    int semRegisteredHours,
     double liveCgpa,
+    int totalCumEarned,
     int failedCoursesCount,
-    bool hasAnyGradedCourse,
     String standingLabel,
-  }) calculateStudentAcademicSummary(StudentRecord st) {
-    double semWeights = 0.0;
-    int semRegHoursGpa = 0;
+  }) calculateStudentAcademicSummary(StudentRecord student) {
+    int semRegHours = 0;
     int semEarnedHours = 0;
-    int failedCount = 0;
-    bool hasAnyGraded = false;
+    int gpaWeightHours = 0;
+    double semQualityPoints = 0.0;
+    int failedCoursesCount = 0;
 
-    for (final cName in st.enrolledCourses) {
-      final course = _courses.isNotEmpty
-          ? _courses.firstWhere(
-              (c) => c.name == cName,
-              orElse: () => _courses.first,
-            )
-          : CourseMetadata(
-              id: cName,
-              name: cName,
-              code: '-',
-              creditHours: 3,
-              instructor: '',
-              departments: [],
-            );
-      final g = _gradesMap[cName]?[st.id];
+    for (final cName in student.enrolledCourses) {
+      if (_courses.isEmpty) continue;
+      final course = _courses.firstWhere(
+        (c) => c.name == cName,
+        orElse: () => _courses.first,
+      );
+      semRegHours += course.creditHours;
+
+      final g = _gradesMap[cName]?[student.id];
       if (g != null && (g.written60 != null || g.isAbsent)) {
-        hasAnyGraded = true;
-        final eHrs = g.earnedHours(course.creditHours);
-        final wgt = g.courseWeight(course.creditHours);
-
-        if (!course.isGeneralRequirement) {
-          semWeights += wgt;
-          semRegHoursGpa += course.creditHours;
-        }
-        semEarnedHours += eHrs;
-        if (g.isAbsent || g.gradePoints == 0) {
-          failedCount++;
+        final isGeneral =
+            course.isGeneralRequirement || course.courseType == 'GENERAL';
+        if (isGeneral) {
+          if (!g.isAbsent && g.total100 >= 60.0 && g.passedWrittenThreshold) {
+            semEarnedHours += course.creditHours;
+          } else {
+            failedCoursesCount++;
+          }
+        } else {
+          gpaWeightHours += course.creditHours;
+          semQualityPoints += (g.gradePoints * course.creditHours);
+          if (g.gradePoints > 0) {
+            semEarnedHours += course.creditHours;
+          } else {
+            failedCoursesCount++;
+          }
         }
       }
     }
 
-    final semGpa = semRegHoursGpa > 0 ? (semWeights / semRegHoursGpa) : 0.0;
-    final totalCumPoints = st.estimatedPreviousPoints + semWeights;
-    final totalCumHoursGpa = st.previousEarnedHours + semRegHoursGpa;
-    final totalCumEarned = st.previousEarnedHours + semEarnedHours;
-    final liveCgpa = totalCumHoursGpa > 0
-        ? (totalCumPoints / totalCumHoursGpa)
-        : st.previousCgpa;
+    final semGpa =
+        gpaWeightHours > 0 ? (semQualityPoints / gpaWeightHours) : 0.0;
 
-    String standing = 'وضع أكاديمي منتظم';
+    final prevPoints = student.previousEarnedHours * student.previousCgpa;
+    final totalGpaDenominator = student.previousEarnedHours + gpaWeightHours;
+    final liveCgpa = totalGpaDenominator > 0
+        ? ((prevPoints + semQualityPoints) / totalGpaDenominator)
+        : student.previousCgpa;
+    final totalCumEarned = student.previousEarnedHours + semEarnedHours;
+
+    String standing = 'منتظم (Good Standing)';
     if (totalCumEarned > 0 && liveCgpa < 2.0) {
-      standing = 'إنذار أكاديمي (CGPA < 2.0)';
-    } else if (liveCgpa >= 3.4 && failedCount == 0 && st.status == 'مستجد') {
-      standing = 'ممتاز - مرتبة شرف';
-    } else if (failedCount > 0) {
-      standing = 'منقول بمواد ($failedCount رسوب)';
+      standing = 'إنذار أكاديمي (CGPA < 2.00)';
+    } else if (failedCoursesCount > 0) {
+      standing = 'منقول بمواد ($failedCoursesCount)';
+    } else if (liveCgpa >= 3.4) {
+      standing = 'ممتاز مع مرتبة الشرف';
+    } else if (liveCgpa >= 3.0) {
+      standing = 'جيد جداً (لائحة الشرف)';
     }
 
     return (
-      semWeights: semWeights,
-      semRegHoursGpa: semRegHoursGpa,
-      semEarnedHours: semEarnedHours,
       semGpa: semGpa,
-      totalCumEarned: totalCumEarned,
+      semEarnedHours: semEarnedHours,
+      semRegisteredHours:
+          semRegHours > 0 ? semRegHours : student.registeredHours,
       liveCgpa: liveCgpa,
-      failedCoursesCount: failedCount,
-      hasAnyGradedCourse: hasAnyGraded,
+      totalCumEarned: totalCumEarned,
+      failedCoursesCount: failedCoursesCount,
       standingLabel: standing,
     );
   }
 
   // ==================== محرك قواعد الرأفة والرفع التلقائي الذكي ====================
-
   static List<MercyCandidate> simulateMercyRules({
     int maxMarksPerCourse = 2,
     int maxTotalMarksPerStudent = 5,
@@ -598,151 +590,125 @@ class DatabaseService {
     bool enableCgpaProbationRescue = true,
   }) {
     final List<MercyCandidate> candidates = [];
-    final Map<int, int> allocatedPerStudent = {};
 
     for (final st in _students) {
-      final summaryBefore = calculateStudentAcademicSummary(st);
-      if (!summaryBefore.hasAnyGradedCourse) continue;
+      int usedForStudent = 0;
+      final beforeSummary = calculateStudentAcademicSummary(st);
 
       for (final cName in st.enrolledCourses) {
-        final course = _courses.isNotEmpty
-            ? _courses.firstWhere((c) => c.name == cName,
-                orElse: () => _courses.first)
-            : null;
-        if (course == null) continue;
-
+        if (usedForStudent >= maxTotalMarksPerStudent) break;
+        if (_courses.isEmpty) continue;
         final g = _gradesMap[cName]?[st.id];
-        if (g == null || g.isAbsent || g.written60 == null) continue;
-        if (g.hasGraceMarks) continue;
+        if (g == null || g.isAbsent || g.written60 == null || g.hasGraceMarks) {
+          continue;
+        }
 
-        final usedForStudent = allocatedPerStudent[st.id] ?? 0;
-        final remainingBudget = maxTotalMarksPerStudent - usedForStudent;
-        if (remainingBudget <= 0) break;
-
-        final allowedForCourse = min(maxMarksPerCourse, remainingBudget);
+        final rawTotal = g.rawTotal100;
         final rawWritten = g.written60!;
-        final rawTotal = g.total100;
+        final remainingBudget = maxTotalMarksPerStudent - usedForStudent;
+        final allowedHere = min(maxMarksPerCourse, remainingBudget);
+        if (allowedHere <= 0) continue;
 
+        // القاعدة 1: جبر عتبة التحريري (30% = 18/60) لمن مجموعه الكلي >= 60
         if (enableWrittenThresholdRescue &&
-            rawWritten < 18.0 &&
-            rawTotal >= 60.0) {
-          final needed = (18.0 - rawWritten).ceil();
-          if (needed >= 1 && needed <= allowedForCourse) {
-            final simGrade = GradeEntry(
-              attendance5: g.attendance5,
-              practical10: g.practical10,
-              midterm15: g.midterm15,
-              oral10: g.oral10,
-              directCoursework40: g.directCoursework40,
+            rawTotal >= 60.0 &&
+            rawWritten < 18.0) {
+          final neededWritten = (18.0 - rawWritten).ceil();
+          if (neededWritten > 0 && neededWritten <= allowedHere) {
+            final simEntry = GradeEntry(
+              directCoursework40: g.courseworkTotal40,
               written60: rawWritten,
-              graceMarksAdded: needed.toDouble(),
+              graceMarksAdded: neededWritten.toDouble(),
               writtenGraceApplied: true,
             );
-            final afterCgpa = _estimateNewCgpaAfterGradeChange(
-                st, course, g, simGrade, summaryBefore.liveCgpa);
-
+            final afterCgpa = _simulateStudentCgpaWithOverride(
+                st, cName, simEntry.gradePoints);
             candidates.add(MercyCandidate(
               studentId: st.id,
               studentName: st.name,
               department: st.department,
-              courseName: course.name,
-              courseCode: course.code,
-              rescueType: 'جبر عتبة التحريري 30% (18/60)',
+              courseName: cName,
+              requiredGraceMarks: neededWritten,
+              applyToWrittenThreshold: true,
+              rescueType: 'جبر عتبة التحريري (18/60)',
               currentTotal: rawTotal,
               currentWritten: rawWritten,
-              requiredGraceMarks: needed,
-              applyToWrittenThreshold: true,
               beforeGrade: g.letterGrade,
-              afterGrade: simGrade.letterGrade,
-              beforeCgpa: summaryBefore.liveCgpa,
+              afterGrade: simEntry.letterGrade,
+              beforeCgpa: beforeSummary.liveCgpa,
               afterCgpa: afterCgpa,
             ));
-            allocatedPerStudent[st.id] = usedForStudent + needed;
+            usedForStudent += neededWritten;
             continue;
           }
         }
 
-        if (enableCoursePassRescue && rawTotal < 60.0) {
-          final neededTotal = (60.0 - rawTotal).ceil();
-          final neededWritten =
-              rawWritten < 18.0 ? (18.0 - rawWritten).ceil() : 0;
-          final required = max(neededTotal, neededWritten);
-
-          if (required >= 1 && required <= allowedForCourse) {
-            final simGrade = GradeEntry(
-              attendance5: g.attendance5,
-              practical10: g.practical10,
-              midterm15: g.midterm15,
-              oral10: g.oral10,
-              directCoursework40: g.directCoursework40,
+        // القاعدة 2: إنقاذ المقرر من الرسوب (F -> D)
+        if (enableCoursePassRescue &&
+            rawTotal < 60.0 &&
+            rawWritten >= 18.0) {
+          final neededPass = (60.0 - rawTotal).ceil();
+          if (neededPass > 0 && neededPass <= allowedHere) {
+            final simEntry = GradeEntry(
+              directCoursework40: g.courseworkTotal40,
               written60: rawWritten,
-              graceMarksAdded: required.toDouble(),
-              writtenGraceApplied: neededWritten > 0,
+              graceMarksAdded: neededPass.toDouble(),
             );
-            if (simGrade.gradePoints > 0) {
-              final afterCgpa = _estimateNewCgpaAfterGradeChange(
-                  st, course, g, simGrade, summaryBefore.liveCgpa);
-
-              candidates.add(MercyCandidate(
-                studentId: st.id,
-                studentName: st.name,
-                department: st.department,
-                courseName: course.name,
-                courseCode: course.code,
-                rescueType: 'إنقاذ رسوب مقرر (F ➔ ${simGrade.letterGrade})',
-                currentTotal: rawTotal,
-                currentWritten: rawWritten,
-                requiredGraceMarks: required,
-                applyToWrittenThreshold: neededWritten > 0,
-                beforeGrade: g.letterGrade,
-                afterGrade: simGrade.letterGrade,
-                beforeCgpa: summaryBefore.liveCgpa,
-                afterCgpa: afterCgpa,
-              ));
-              allocatedPerStudent[st.id] = usedForStudent + required;
-              continue;
-            }
+            final afterCgpa = _simulateStudentCgpaWithOverride(
+                st, cName, simEntry.gradePoints);
+            candidates.add(MercyCandidate(
+              studentId: st.id,
+              studentName: st.name,
+              department: st.department,
+              courseName: cName,
+              requiredGraceMarks: neededPass,
+              applyToWrittenThreshold: false,
+              rescueType: 'إنقاذ مقرر من الرسوب (F ➔ D)',
+              currentTotal: rawTotal,
+              currentWritten: rawWritten,
+              beforeGrade: g.letterGrade,
+              afterGrade: simEntry.letterGrade,
+              beforeCgpa: beforeSummary.liveCgpa,
+              afterCgpa: afterCgpa,
+            ));
+            usedForStudent += neededPass;
+            continue;
           }
         }
 
+        // القاعدة 3: الإنقاذ من الإنذار الأكاديمي (رفع CGPA من 1.95..1.99 إلى >= 2.00)
         if (enableCgpaProbationRescue &&
-            summaryBefore.liveCgpa < 2.0 &&
-            summaryBefore.liveCgpa >= 1.94 &&
-            !course.isGeneralRequirement &&
+            beforeSummary.totalCumEarned > 0 &&
+            beforeSummary.liveCgpa >= 1.95 &&
+            beforeSummary.liveCgpa < 2.00 &&
             g.passedWrittenThreshold &&
-            rawTotal >= 60.0 &&
-            rawTotal < 97.0) {
-          for (int add = 1; add <= allowedForCourse; add++) {
-            final simGrade = GradeEntry(
-              attendance5: g.attendance5,
-              practical10: g.practical10,
-              midterm15: g.midterm15,
-              oral10: g.oral10,
-              directCoursework40: g.directCoursework40,
+            rawTotal >= 60.0) {
+          for (int add = 1; add <= allowedHere; add++) {
+            final simEntry = GradeEntry(
+              directCoursework40: g.courseworkTotal40,
               written60: rawWritten,
               graceMarksAdded: add.toDouble(),
             );
-            if (simGrade.gradePoints > g.gradePoints) {
-              final afterCgpa = _estimateNewCgpaAfterGradeChange(
-                  st, course, g, simGrade, summaryBefore.liveCgpa);
-              if (afterCgpa >= 2.0) {
+            if (simEntry.gradePoints > g.gradePoints) {
+              final afterCgpa = _simulateStudentCgpaWithOverride(
+                  st, cName, simEntry.gradePoints);
+              if (afterCgpa >= 2.00) {
                 candidates.add(MercyCandidate(
                   studentId: st.id,
                   studentName: st.name,
                   department: st.department,
-                  courseName: course.name,
-                  courseCode: course.code,
-                  rescueType: 'رفع المعدل وتفادي الإنذار (CGPA ≥ 2.0)',
-                  currentTotal: rawTotal,
-                  currentWritten: rawWritten,
+                  courseName: cName,
                   requiredGraceMarks: add,
                   applyToWrittenThreshold: false,
+                  rescueType: 'إنقاذ من الإنذار (رفع CGPA ≥ 2.0)',
+                  currentTotal: rawTotal,
+                  currentWritten: rawWritten,
                   beforeGrade: g.letterGrade,
-                  afterGrade: simGrade.letterGrade,
-                  beforeCgpa: summaryBefore.liveCgpa,
+                  afterGrade: simEntry.letterGrade,
+                  beforeCgpa: beforeSummary.liveCgpa,
                   afterCgpa: afterCgpa,
                 ));
-                allocatedPerStudent[st.id] = usedForStudent + add;
+                usedForStudent += add;
                 break;
               }
             }
@@ -754,26 +720,45 @@ class DatabaseService {
     return candidates;
   }
 
-  static double _estimateNewCgpaAfterGradeChange(
-    StudentRecord st,
-    CourseMetadata course,
-    GradeEntry oldGrade,
-    GradeEntry newGrade,
-    double currentCgpa,
+  static double _simulateStudentCgpaWithOverride(
+    StudentRecord student,
+    String targetCourseName,
+    double newPoints,
   ) {
-    if (course.isGeneralRequirement) return currentCgpa;
-    final summary = calculateStudentAcademicSummary(st);
-    final oldW = oldGrade.courseWeight(course.creditHours);
-    final newW = newGrade.courseWeight(course.creditHours);
-    final totalPoints =
-        st.estimatedPreviousPoints + (summary.semWeights - oldW + newW);
-    final totalHours = st.previousEarnedHours + summary.semRegHoursGpa;
-    return totalHours > 0 ? (totalPoints / totalHours) : currentCgpa;
+    int gpaWeightHours = 0;
+    double semQualityPoints = 0.0;
+
+    for (final cName in student.enrolledCourses) {
+      if (_courses.isEmpty) continue;
+      final course = _courses.firstWhere(
+        (c) => c.name == cName,
+        orElse: () => _courses.first,
+      );
+      final isGeneral =
+          course.isGeneralRequirement || course.courseType == 'GENERAL';
+      if (isGeneral) continue;
+
+      final g = _gradesMap[cName]?[student.id];
+      if (cName == targetCourseName) {
+        gpaWeightHours += course.creditHours;
+        semQualityPoints += newPoints * course.creditHours;
+      } else if (g != null && (g.written60 != null || g.isAbsent)) {
+        gpaWeightHours += course.creditHours;
+        semQualityPoints += g.gradePoints * course.creditHours;
+      }
+    }
+
+    final prevPoints = student.previousEarnedHours * student.previousCgpa;
+    final totalDenom = student.previousEarnedHours + gpaWeightHours;
+    return totalDenom > 0
+        ? ((prevPoints + semQualityPoints) / totalDenom)
+        : student.previousCgpa;
   }
 
   static int applyApprovedMercyCandidates(List<MercyCandidate> approvedList) {
-    if (_isResultLocked) return 0;
+    if (_isResultLocked || !_activeRole.canApplyMercy) return 0;
     int appliedCount = 0;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
 
     for (final item in approvedList) {
       if (!item.isSelected) continue;
@@ -782,6 +767,7 @@ class DatabaseService {
       if (g != null) {
         g.graceMarksAdded = item.requiredGraceMarks.toDouble();
         g.writtenGraceApplied = item.applyToWrittenThreshold;
+        g.updatedAtMs = nowMs;
         appliedCount++;
 
         logAudit(
@@ -799,14 +785,16 @@ class DatabaseService {
   }
 
   static int rollbackAllMercyMarks() {
-    if (_isResultLocked) return 0;
+    if (_isResultLocked || !_activeRole.canApplyMercy) return 0;
     int resetCount = 0;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
 
     _gradesMap.forEach((courseName, grades) {
       grades.forEach((sid, g) {
         if (g.hasGraceMarks || g.writtenGraceApplied) {
           g.graceMarksAdded = 0.0;
           g.writtenGraceApplied = false;
+          g.updatedAtMs = nowMs;
           resetCount++;
         }
       });
@@ -816,55 +804,124 @@ class DatabaseService {
       logAudit(
         action: '↩️ تراجع عن درجات الرأفة',
         details:
-            'تم إلغاء درجات الرأفة المضافة لعدد ($resetCount) سجل وإعادة الدرجات إلى وضعها الخام الأصلي.',
+            'تمت إعادة تعيين درجات الرأفة لعدد ($resetCount) مقرر وإعادتها للدرجات الخام.',
       );
       _autoSave();
     }
     return resetCount;
   }
 
-  static int get activeMercyGrantsCount {
-    int count = 0;
-    for (final grades in _gradesMap.values) {
-      for (final g in grades.values) {
-        if (g.hasGraceMarks) count++;
-      }
-    }
-    return count;
+  // ==================== إدارة الأرقام السرية (Blind Grading) ====================
+  static bool hasSecretNumbers(String courseName) {
+    final grades = _gradesMap[courseName];
+    if (grades == null || grades.isEmpty) return false;
+    return grades.values.any((g) => g.secretNumber != null);
   }
 
-  // ==================== محرك سجل التدقيق والرقابة (Audit Trail) ====================
+  static void generateSecretNumbersForCourse({
+    required String courseName,
+    int startingNumber = 1001,
+    bool randomize = true,
+  }) {
+    if (_isResultLocked || !_activeRole.canManageSecrets) return;
+    final enrolled = _students
+        .where((s) => s.enrolledCourses.contains(courseName))
+        .toList()
+      ..sort((a, b) => a.id.compareTo(b.id));
+
+    if (enrolled.isEmpty) return;
+
+    final List<int> codes =
+        List.generate(enrolled.length, (i) => startingNumber + i);
+    if (randomize) {
+      codes.shuffle(Random());
+    }
+
+    final courseGrades = _gradesMap.putIfAbsent(courseName, () => {});
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+
+    for (int i = 0; i < enrolled.length; i++) {
+      final sid = enrolled[i].id;
+      final existing = courseGrades.putIfAbsent(sid, () => GradeEntry());
+      existing.secretNumber = codes[i];
+      existing.updatedAtMs = nowMs;
+    }
+
+    logAudit(
+      action: '🔑 توليد أرقام سرية',
+      details:
+          'تم توليد (${enrolled.length}) رقم سري لمقرر [$courseName] بداية من ($startingNumber) (${randomize ? "عشوائي" : "متسلسل"}).',
+    );
+    _autoSave();
+  }
+
+  static int applySecretGradesBatch({
+    required String courseName,
+    required Map<int, double> secretToScoreMap,
+  }) {
+    if (_isResultLocked || !_activeRole.canManageSecrets) return 0;
+    final courseGrades = _gradesMap[courseName];
+    if (courseGrades == null) return 0;
+
+    int matchedCount = 0;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+
+    courseGrades.forEach((sid, entry) {
+      if (entry.secretNumber != null &&
+          secretToScoreMap.containsKey(entry.secretNumber)) {
+        final score = secretToScoreMap[entry.secretNumber]!;
+        entry.written60 = score.clamp(0, 60).toDouble();
+        entry.specialStatus = null;
+        entry.updatedAtMs = nowMs;
+        matchedCount++;
+      }
+    });
+
+    if (matchedCount > 0) {
+      logAudit(
+        action: '🔓 فك شفرة ورصد تحريري',
+        details:
+            'تم فك شفرة ورصد درجات التحريري لعدد ($matchedCount) طالب في مقرر [$courseName].',
+      );
+      _autoSave();
+    }
+    return matchedCount;
+  }
+
+  // ==================== سجل التدقيق والتشميع الأمني ====================
+  static bool _verifySecurityPin(String pin) {
+    final clean = pin.trim();
+    if (clean == '2026') return true;
+    if (_activeProfile != null && clean == _activeProfile!.pin.trim()) {
+      return true;
+    }
+    return false;
+  }
 
   static void logAudit({
     required String action,
     required String details,
     String? actor,
   }) {
-    final activeActor =
-        actor ?? _activeProfile?.username ?? _settings.controlHeadName;
+    final activeActor = actor ??
+        '${_activeProfile?.username ?? _settings.controlHeadName} (${_activeRole.code})';
     final now = DateTime.now();
     final timeStr =
         '${now.year}/${now.month.toString().padLeft(2, '0')}/${now.day.toString().padLeft(2, '0')} ${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}:${now.second.toString().padLeft(2, '0')}';
-    final entry = AuditLogEntry(
-      id: now.millisecondsSinceEpoch.toString(),
-      timestamp: timeStr,
-      action: action,
-      details: details,
-      actor: activeActor,
-    );
-    _auditLogs.insert(0, entry);
-    if (_auditLogs.length > 300) {
-      _auditLogs = _auditLogs.sublist(0, 300);
-    }
-    _autoSave();
-  }
 
-  static bool _verifySecurityPin(String pin) {
-    final clean = pin.trim();
-    if (_activeProfile != null && clean == _activeProfile!.pin.trim()) {
-      return true;
+    _auditLogs.insert(
+      0,
+      AuditLogEntry(
+        id: 'log_${now.microsecondsSinceEpoch}',
+        timestamp: timeStr,
+        action: action,
+        details: details,
+        actor: activeActor,
+      ),
+    );
+    if (_auditLogs.length > 300) {
+      _auditLogs = _auditLogs.take(300).toList();
     }
-    return clean == '2026' || clean == '1234';
   }
 
   static bool lockResult({
@@ -872,24 +929,21 @@ class DatabaseService {
     required String pin,
     required String notes,
   }) {
-    if (!_verifySecurityPin(pin)) {
+    if (!_activeRole.canLockOrUnlock || !_verifySecurityPin(pin)) {
       return false;
     }
     _isResultLocked = true;
     final now = DateTime.now();
     _lockedAt =
         '${now.year}/${now.month.toString().padLeft(2, '0')}/${now.day.toString().padLeft(2, '0')} ${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
-    _lockedBy =
-        actor.trim().isEmpty ? _settings.controlHeadName : actor.trim();
-    _lockReason = notes.trim().isEmpty
-        ? 'اعتماد النتيجة الرسمية وإغلاق التعديل'
-        : notes.trim();
+    _lockedBy = actor.isEmpty ? _settings.controlHeadName : actor;
+    _lockReason = notes;
 
     logAudit(
       action: '🔒 تشميع واعتماد النتيجة',
       details:
-          'تم تشميع الكنترول وقفل التعديلات بالكامل بواسطة: $_lockedBy. ملاحظات: $_lockReason',
-      actor: _lockedBy!,
+          'تم قفل وتشميع النتيجة نهائياً بواسطة [$_lockedBy]. الملاحظات: $notes',
+      actor: _lockedBy,
     );
     _autoSave();
     return true;
@@ -900,251 +954,347 @@ class DatabaseService {
     required String pin,
     required String reason,
   }) {
-    if (!_verifySecurityPin(pin)) {
+    if (!_activeRole.canLockOrUnlock || !_verifySecurityPin(pin)) {
       return false;
     }
     _isResultLocked = false;
-    final unlockedBy =
-        actor.trim().isEmpty ? _settings.controlHeadName : actor.trim();
+    final unlocker = actor.isEmpty ? _settings.controlHeadName : actor;
+
     logAudit(
-      action: '🔓 فك تشميع النتيجة (إعادة فتح الرصد)',
+      action: '🔓 فك تشميع النتيجة',
       details:
-          'تم فك تشميع النتيجة بواسطة: $unlockedBy. السبب: ${reason.trim().isEmpty ? "إذن رسمي لمراجعة تظلمات أو تدقيق" : reason.trim()}',
-      actor: unlockedBy,
+          'تمت إعادة فتح الرصد بواسطة [$unlocker]. السبب الرسمي: ${reason.isEmpty ? "مراجعة واعتماد تعديلات" : reason}',
+      actor: unlocker,
     );
-    _lockedAt = null;
-    _lockedBy = null;
-    _lockReason = null;
     _autoSave();
     return true;
   }
 
-  // ==================== تعديل وإضافة الطلاب ====================
+  // ==================== وحدة التظلمات وإعادة الرصد (Grade Appeals) ====================
+  static GradeAppealEntry submitGradeAppeal({
+    required String receiptNumber,
+    required StudentRecord student,
+    required CourseMetadata course,
+    String notes = '',
+  }) {
+    final g = _gradesMap[course.name]?[student.id] ?? GradeEntry();
+    final now = DateTime.now();
+    final timeStr =
+        '${now.year}/${now.month.toString().padLeft(2, '0')}/${now.day.toString().padLeft(2, '0')} ${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
 
-  static void addStudent(StudentRecord student) {
-    if (_isResultLocked) return;
-    if (!_students.any((s) => s.id == student.id)) {
-      _students.add(student);
-      logAudit(
-        action: 'إضافة طالب',
-        details:
-            'إضافة الطالب [${student.id}] ${student.name} - شعبة ${student.department}',
-      );
-      _autoSave();
-    }
+    final appeal = GradeAppealEntry(
+      id: 'app_${now.millisecondsSinceEpoch}',
+      receiptNumber: receiptNumber.trim().isEmpty
+          ? 'REC-${now.millisecondsSinceEpoch % 10000}'
+          : receiptNumber.trim(),
+      studentId: student.id,
+      studentName: student.name,
+      department: student.department,
+      courseName: course.name,
+      courseCode: course.code,
+      status: 'PENDING',
+      oldCoursework: g.courseworkTotal40,
+      oldWritten: g.written60 ?? 0.0,
+      oldTotal: g.total100,
+      oldGrade: g.letterGrade,
+      newCoursework: g.courseworkTotal40,
+      newWritten: g.written60 ?? 0.0,
+      newTotal: g.total100,
+      newGrade: g.letterGrade,
+      committeeNotes: notes.trim(),
+      createdAt: timeStr,
+    );
+
+    _appeals.insert(0, appeal);
+    logAudit(
+      action: '⚖️ تسجيل طلب تظلم',
+      details:
+          'إيصال رقم [${appeal.receiptNumber}] للطالب [${student.id}] ${student.name} في مقرر [${course.name}] (الدرجة الحالية: ${g.total100.toStringAsFixed(0)} / ${g.letterGrade})',
+    );
+    _autoSave();
+    return appeal;
   }
 
-  static void updateStudent(StudentRecord updatedStudent) {
-    if (_isResultLocked) return;
-    final index = _students.indexWhere((s) => s.id == updatedStudent.id);
-    if (index != -1) {
-      _students[index] = updatedStudent;
-      logAudit(
-        action: 'تعديل طالب',
-        details:
-            'تعديل بيانات وتسجيل الطالب [${updatedStudent.id}] ${updatedStudent.name}',
-      );
-      _autoSave();
+  static bool resolveGradeAppeal({
+    required String appealId,
+    required bool approveAdjustment,
+    required double revisedCoursework40,
+    required double revisedWritten60,
+    required String committeeNotes,
+    required String pin,
+  }) {
+    if (!_activeRole.canManageAppeals || !_verifySecurityPin(pin)) {
+      return false;
     }
+
+    final idx = _appeals.indexWhere((a) => a.id == appealId);
+    if (idx == -1) return false;
+    final appeal = _appeals[idx];
+
+    final now = DateTime.now();
+    final timeStr =
+        '${now.year}/${now.month.toString().padLeft(2, '0')}/${now.day.toString().padLeft(2, '0')} ${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
+    final actorName = _settings.controlHeadName;
+
+    if (approveAdjustment) {
+      final courseGrades = _gradesMap.putIfAbsent(appeal.courseName, () => {});
+      final existing = courseGrades[appeal.studentId] ?? GradeEntry();
+
+      final updatedEntry = GradeEntry(
+        secretNumber: existing.secretNumber,
+        directCoursework40: revisedCoursework40.clamp(0, 40).toDouble(),
+        written60: revisedWritten60.clamp(0, 60).toDouble(),
+        specialStatus: null,
+        graceMarksAdded: existing.graceMarksAdded,
+        writtenGraceApplied: existing.writtenGraceApplied,
+        updatedAtMs: now.millisecondsSinceEpoch,
+      );
+
+      courseGrades[appeal.studentId] = updatedEntry;
+
+      appeal.status = 'APPROVED';
+      appeal.newCoursework = updatedEntry.courseworkTotal40;
+      appeal.newWritten = updatedEntry.written60 ?? 0.0;
+      appeal.newTotal = updatedEntry.total100;
+      appeal.newGrade = updatedEntry.letterGrade;
+      appeal.committeeNotes = committeeNotes.trim();
+      appeal.resolvedAt = timeStr;
+      appeal.resolvedBy = actorName;
+
+      logAudit(
+        action: '⚖️ اعتماد نتيجة تظلم (تعديل درجة)',
+        details:
+            'قبول تظلم [${appeal.receiptNumber}] للطالب [${appeal.studentId}] ${appeal.studentName} بمقرر [${appeal.courseName}]: الدرجة ${appeal.oldTotal.toStringAsFixed(0)} (${appeal.oldGrade}) ➔ ${appeal.newTotal.toStringAsFixed(0)} (${appeal.newGrade}) | ملاحظات: ${appeal.committeeNotes}',
+        actor: actorName,
+      );
+    } else {
+      appeal.status = 'REJECTED';
+      appeal.committeeNotes = committeeNotes.trim().isEmpty
+          ? 'تمت مراجعة كراسة الإجابة وجمع الدرجات وتأكدت مطابقتها تماماً.'
+          : committeeNotes.trim();
+      appeal.resolvedAt = timeStr;
+      appeal.resolvedBy = actorName;
+
+      logAudit(
+        action: '⚖️ رفض تظلم (مطابقة الدرجة)',
+        details:
+            'رفض تظلم [${appeal.receiptNumber}] للطالب [${appeal.studentId}] ${appeal.studentName} بمقرر [${appeal.courseName}] لثبوت صحة الرصد والجمع.',
+        actor: actorName,
+      );
+    }
+
+    _autoSave();
+    return true;
+  }
+
+  // ==================== متابعة المتعثرين والإنذارات ومواد الرسوب ====================
+  static List<
+      ({
+        StudentRecord student,
+        double liveCgpa,
+        int consecutiveProbations,
+        List<String> failedCourses,
+        String riskLevel,
+      })> getProbationAndAtRiskStudents({String department = 'ALL'}) {
+    final target = getStudents(department: department);
+    final List<
+        ({
+          StudentRecord student,
+          double liveCgpa,
+          int consecutiveProbations,
+          List<String> failedCourses,
+          String riskLevel,
+        })> list = [];
+
+    for (final st in target) {
+      final summary = calculateStudentAcademicSummary(st);
+      final List<String> failedNames = [];
+
+      for (final cName in st.enrolledCourses) {
+        final g = _gradesMap[cName]?[st.id];
+        if (g != null &&
+            (g.isAbsent || (g.written60 != null && g.gradePoints == 0))) {
+          failedNames.add('$cName (${g.letterGrade})');
+        }
+      }
+
+      final isProbation =
+          summary.totalCumEarned > 0 && summary.liveCgpa < 2.0;
+      if (isProbation || failedNames.isNotEmpty) {
+        final totalProb = isProbation
+            ? (st.consecutiveProbationCount + 1)
+            : st.consecutiveProbationCount;
+        String risk = 'متابعة مواد رسوب';
+        if (totalProb >= 3) {
+          risk = 'خطر الفصل لاستنفاد الفرص ($totalProb إنذارات)';
+        } else if (totalProb == 2) {
+          risk = 'إنذار أكاديمي ثانٍ (تخفيض العبء إلى 14س)';
+        } else if (totalProb == 1) {
+          risk = 'إنذار أكاديمي أول (CGPA < 2.0)';
+        }
+
+        list.add((
+          student: st,
+          liveCgpa: summary.liveCgpa,
+          consecutiveProbations: totalProb,
+          failedCourses: failedNames,
+          riskLevel: risk,
+        ));
+      }
+    }
+
+    list.sort((a, b) => a.liveCgpa.compareTo(b.liveCgpa));
+    return list;
+  }
+
+  // ==================== إدارة الطلاب (CRUD + Batch Import) ====================
+  static void addStudent(StudentRecord student) {
+    if (_isResultLocked || !_activeRole.canEditStructure) return;
+    _students.removeWhere((s) => s.id == student.id);
+    _students.add(student);
+    _students.sort((a, b) => a.id.compareTo(b.id));
+    logAudit(
+      action: '👤 إضافة طالب',
+      details:
+          'تم قيد الطالب [${student.id}] ${student.name} (${student.department})',
+    );
+    _autoSave();
+  }
+
+  static void updateStudent(StudentRecord student) {
+    if (_isResultLocked || !_activeRole.canEditStructure) return;
+    final idx = _students.indexWhere((s) => s.id == student.id);
+    if (idx != -1) {
+      _students[idx] = student;
+    } else {
+      _students.add(student);
+    }
+    _students.sort((a, b) => a.id.compareTo(b.id));
+    logAudit(
+      action: '✏️ تعديل سجل طالب',
+      details:
+          'تحديث بيانات وتسجيل الطالب [${student.id}] ${student.name} (${student.enrolledCourses.length} مقررات)',
+    );
+    _autoSave();
   }
 
   static void deleteStudent(int studentId) {
-    if (_isResultLocked) return;
+    if (_isResultLocked || !_activeRole.canEditStructure) return;
     _students.removeWhere((s) => s.id == studentId);
-    for (final courseGrades in _gradesMap.values) {
-      courseGrades.remove(studentId);
-    }
+    _gradesMap.forEach((_, grades) => grades.remove(studentId));
     logAudit(
-      action: 'حذف طالب',
-      details: 'حذف الطالب رقم [$studentId] وكافة درجاته من المنظومة',
+      action: '🗑️ حذف طالب',
+      details: 'تم حذف الطالب رقم الجلوس [$studentId] من قاعدة بيانات الكنترول',
     );
     _autoSave();
   }
 
-  static void importStudentsBatch(List<StudentRecord> newStudents,
+  static void importStudentsBatch(List<StudentRecord> imported,
       {bool replaceAll = false}) {
-    if (_isResultLocked) return;
+    if (_isResultLocked || !_activeRole.canEditStructure) return;
     if (replaceAll) {
-      _students = List<StudentRecord>.from(newStudents);
-      _gradesMap = {};
-      for (final c in _courses) {
-        _gradesMap[c.name] = {};
-      }
+      _students = List<StudentRecord>.from(imported);
+      _gradesMap.clear();
     } else {
-      for (final s in newStudents) {
-        final idx = _students.indexWhere((existing) => existing.id == s.id);
+      for (final st in imported) {
+        final idx = _students.indexWhere((s) => s.id == st.id);
         if (idx != -1) {
-          _students[idx] = s;
+          _students[idx] = st;
         } else {
-          _students.add(s);
+          _students.add(st);
         }
       }
     }
+    _students.sort((a, b) => a.id.compareTo(b.id));
     logAudit(
-      action: 'استيراد طلاب من Excel',
+      action: '📥 استيراد طلاب (Excel)',
       details:
-          'تم استيراد ${newStudents.length} طالب (إحلال كامل: $replaceAll)',
+          'تم استيراد (${imported.length}) طالب (${replaceAll ? "إحلال كامل للدفعة" : "دمج وتحديث"})',
     );
     _autoSave();
   }
 
-  // ==================== تعديل وإضافة المقررات ====================
-
+  // ==================== إدارة المقررات والفصول ====================
   static void addCourse(CourseMetadata course) {
-    if (_isResultLocked) return;
-    if (!_courses.any((c) => c.name == course.name)) {
-      _courses.add(course);
-      _gradesMap[course.name] = {};
-      logAudit(
-        action: 'إضافة مقرر',
-        details:
-            'إضافة مقرر جديد: [${course.code}] ${course.name} (${course.creditHours} ساعات)',
-      );
-      _autoSave();
-    }
+    if (_isResultLocked || !_activeRole.canEditStructure) return;
+    _courses.removeWhere((c) => c.name == course.name);
+    _courses.add(course);
+    logAudit(
+      action: '📚 إضافة مقرر',
+      details:
+          'تمت إضافة مقرر [${course.code} - ${course.name}] (${course.creditHours} ساعات)',
+    );
+    _autoSave();
   }
 
-  static void updateCourse(CourseMetadata updatedCourse) {
-    if (_isResultLocked) return;
-    final index = _courses.indexWhere(
-        (c) => c.id == updatedCourse.id || c.name == updatedCourse.name);
-    if (index != -1) {
-      _courses[index] = updatedCourse;
-      logAudit(
-        action: 'تعديل مقرر',
-        details:
-            'تعديل بيانات مقرر: [${updatedCourse.code}] ${updatedCourse.name}',
-      );
-      _autoSave();
+  static void updateCourse(CourseMetadata course) {
+    if (_isResultLocked || !_activeRole.canEditStructure) return;
+    final idx = _courses.indexWhere((c) => c.id == course.id);
+    if (idx != -1) {
+      final oldName = _courses[idx].name;
+      _courses[idx] = course;
+      if (oldName != course.name) {
+        if (_gradesMap.containsKey(oldName)) {
+          _gradesMap[course.name] = _gradesMap.remove(oldName)!;
+        }
+        for (int i = 0; i < _students.length; i++) {
+          final st = _students[i];
+          if (st.enrolledCourses.contains(oldName)) {
+            final updatedCourses = st.enrolledCourses
+                .map((c) => c == oldName ? course.name : c)
+                .toList();
+            _students[i] = StudentRecord(
+              id: st.id,
+              name: st.name,
+              department: st.department,
+              status: st.status,
+              levelLabel: st.levelLabel,
+              previousEarnedHours: st.previousEarnedHours,
+              previousCgpa: st.previousCgpa,
+              registeredHours: st.registeredHours,
+              enrolledCourses: updatedCourses,
+              consecutiveProbationCount: st.consecutiveProbationCount,
+            );
+          }
+        }
+      }
+    } else {
+      _courses.add(course);
     }
+    logAudit(
+      action: '✏️ تعديل مقرر',
+      details: 'تم تحديث بيانات مقرر [${course.code} - ${course.name}]',
+    );
+    _autoSave();
   }
 
   static void deleteCourse(String courseName) {
-    if (_isResultLocked) return;
+    if (_isResultLocked || !_activeRole.canEditStructure) return;
     _courses.removeWhere((c) => c.name == courseName);
     _gradesMap.remove(courseName);
-    for (final s in _students) {
-      s.enrolledCourses.remove(courseName);
-    }
-    logAudit(
-      action: 'حذف مقرر',
-      details: 'حذف مقرر [$courseName] وإلغاء تسجيله من الطلاب',
-    );
-    _autoSave();
-  }
-
-  // ==================== حفظ وتحديث الدرجات ====================
-
-  static void saveGrade({
-    required String courseName,
-    required int studentId,
-    required GradeEntry grade,
-  }) {
-    if (_isResultLocked) return;
-    final courseGrades = _gradesMap.putIfAbsent(courseName, () => {});
-    courseGrades[studentId] = grade;
-    logAudit(
-      action: 'رصد درجة طالب',
-      details:
-          'طالب [$studentId] مقرر [$courseName]: أعمال سنة=${grade.courseworkTotal40.toStringAsFixed(0)}, تحريري=${grade.isAbsent ? "غ" : (grade.written60?.toStringAsFixed(0) ?? "-")}${grade.hasGraceMarks ? " (+رأفة ${grade.graceMarksAdded.toStringAsFixed(0)})" : ""}, التقدير=${grade.letterGrade}',
-    );
-    _autoSave();
-  }
-
-  static void saveBatchGrades({
-    required String courseName,
-    required Map<int, GradeEntry> newGrades,
-  }) {
-    if (_isResultLocked) return;
-    final courseGrades = _gradesMap.putIfAbsent(courseName, () => {});
-    courseGrades.addAll(newGrades);
-    logAudit(
-      action: 'رصد دفعة درجات',
-      details:
-          'رصد وتسجيل درجات لـ ${newGrades.length} طالب بمقرر [$courseName]',
-    );
-    _autoSave();
-  }
-
-  // ==================== محرك الأرقام السرية وتصحيح الكراسات ====================
-
-  static void generateSecretNumbersForCourse({
-    required String courseName,
-    int startingNumber = 1001,
-    bool randomize = true,
-  }) {
-    final courseGrades = _gradesMap.putIfAbsent(courseName, () => {});
-    final enrolledStudents = _students
-        .where((s) => s.enrolledCourses.contains(courseName))
-        .map((s) => s.id)
-        .toList();
-
-    if (enrolledStudents.isEmpty) return;
-
-    final List<int> secretPool = List.generate(
-      enrolledStudents.length,
-      (i) => startingNumber + i,
-    );
-
-    if (randomize) {
-      secretPool.shuffle();
-    }
-
-    for (int i = 0; i < enrolledStudents.length; i++) {
-      final sId = enrolledStudents[i];
-      final currentGrade = courseGrades[sId] ?? GradeEntry();
-      currentGrade.secretNumber = secretPool[i];
-      courseGrades[sId] = currentGrade;
-    }
-
-    logAudit(
-      action: 'توليد أرقام سرية',
-      details:
-          'توليد وتثبيت أرقام سرية لـ ${enrolledStudents.length} طالب بمقرر [$courseName] (عشوائي: $randomize)',
-    );
-    _autoSave();
-  }
-
-  static bool hasSecretNumbers(String courseName) {
-    final courseGrades = _gradesMap[courseName];
-    if (courseGrades == null || courseGrades.isEmpty) return false;
-    return courseGrades.values.any((g) => g.secretNumber != null);
-  }
-
-  static int applySecretGradesBatch({
-    required String courseName,
-    required Map<int, double> secretToScoreMap,
-  }) {
-    if (_isResultLocked) return 0;
-    final courseGrades = _gradesMap.putIfAbsent(courseName, () => {});
-    int matchedCount = 0;
-
-    courseGrades.forEach((studentId, gradeEntry) {
-      if (gradeEntry.secretNumber != null &&
-          secretToScoreMap.containsKey(gradeEntry.secretNumber)) {
-        final score = secretToScoreMap[gradeEntry.secretNumber]!;
-        gradeEntry.written60 = score;
-        gradeEntry.specialStatus = null;
-        matchedCount++;
+    for (int i = 0; i < _students.length; i++) {
+      final st = _students[i];
+      if (st.enrolledCourses.contains(courseName)) {
+        final updatedCourses =
+            st.enrolledCourses.where((c) => c != courseName).toList();
+        _students[i] = StudentRecord(
+          id: st.id,
+          name: st.name,
+          department: st.department,
+          status: st.status,
+          levelLabel: st.levelLabel,
+          previousEarnedHours: st.previousEarnedHours,
+          previousCgpa: st.previousCgpa,
+          registeredHours: st.registeredHours,
+          enrolledCourses: updatedCourses,
+          consecutiveProbationCount: st.consecutiveProbationCount,
+        );
       }
-    });
-
-    if (matchedCount > 0) {
-      logAudit(
-        action: 'فك شفرة ورصد تحريري',
-        details:
-            'تم فك الشفرة وتسجيل درجات التحريري لـ $matchedCount طالب بمقرر [$courseName]',
-      );
-      _autoSave();
     }
-    return matchedCount;
-  }
-
-  // ==================== إدارة الفصول الدراسية والترحيل ====================
-
-  static void setAcademicTerm(String year, String semester) {
-    _academicYear = year;
-    _semesterName = semester;
+    logAudit(
+      action: '🗑️ حذف مقرر',
+      details: 'تم حذف مقرر [$courseName] من الكنترول',
+    );
     _autoSave();
   }
 
@@ -1153,13 +1303,16 @@ class DatabaseService {
     required String newSemesterName,
     required bool carryForwardGpa,
   }) {
-    if (carryForwardGpa && _courses.isNotEmpty) {
+    if (_isResultLocked || !_activeRole.canEditStructure) return;
+
+    if (carryForwardGpa) {
       for (int i = 0; i < _students.length; i++) {
         final st = _students[i];
         final summary = calculateStudentAcademicSummary(st);
-        final newCgpa = double.parse(summary.liveCgpa.toStringAsFixed(3));
+        final isProbation =
+            summary.totalCumEarned > 0 && summary.liveCgpa < 2.0;
         final newProbCount =
-            newCgpa < 2.0 ? (st.consecutiveProbationCount + 1) : 0;
+            isProbation ? (st.consecutiveProbationCount + 1) : 0;
 
         _students[i] = StudentRecord(
           id: st.id,
@@ -1168,7 +1321,8 @@ class DatabaseService {
           status: st.status,
           levelLabel: st.levelLabel,
           previousEarnedHours: summary.totalCumEarned,
-          previousCgpa: newCgpa,
+          previousCgpa:
+              double.parse(summary.liveCgpa.toStringAsFixed(3)),
           registeredHours: 0,
           enrolledCourses: [],
           consecutiveProbationCount: newProbCount,
@@ -1176,136 +1330,118 @@ class DatabaseService {
       }
     }
 
-    _gradesMap = {};
-    for (final c in _courses) {
-      _gradesMap[c.name] = {};
-    }
-
     _academicYear = newAcademicYear;
     _semesterName = newSemesterName;
-    _isResultLocked = false;
-    _lockedAt = null;
-    _lockedBy = null;
-    _lockReason = null;
+    _gradesMap.clear();
+    _appeals.clear();
 
     logAudit(
-      action: 'ترحيل الفصل الدراسي',
+      action: '🔄 ترحيل وفتح فصل دراسي جديد',
       details:
-          'تم ترحيل النتائج وفتح فصل دراسي جديد: $newSemesterName ($newAcademicYear) - ترحيل المعدل والإنذارات: $carryForwardGpa',
+          'تم فتح [$newSemesterName] للعام الجامعي [$newAcademicYear] (${carryForwardGpa ? "مع ترحيل المعدلات التراكمية" : "بدون ترحيل"})',
     );
     _autoSave();
   }
 
-  static void resetToFactorySeed() {
-    clearPersistedData(_storageKey);
-    if (_activeProfile?.useSeedData == true) {
-      _courses = List.from(SeedLevel3Data.initialCourses);
-      _students = List.from(SeedLevel3Data.initialStudents);
-    } else {
-      _courses = [];
-      _students = [];
-    }
-    _gradesMap = {};
-    for (final c in _courses) {
-      _gradesMap[c.name] = {};
-    }
-    _academicYear = '2025/2026';
-    _semesterName = 'الفصل الدراسي الأول (الخريف)';
-    _isResultLocked = false;
-    _lockedAt = null;
-    _lockedBy = null;
-    _lockReason = null;
-    _auditLogs = [];
+  // ==================== حفظ وتحديث الدرجات ====================
+  static void saveGrade({
+    required String courseName,
+    required int studentId,
+    required GradeEntry grade,
+  }) {
+    if (_isResultLocked || !_activeRole.canEditGrades) return;
+    grade.updatedAtMs = DateTime.now().millisecondsSinceEpoch;
+    final courseGrades = _gradesMap.putIfAbsent(courseName, () => {});
+    courseGrades[studentId] = grade;
     _autoSave();
   }
 
-  // ==================== النسخ الاحتياطي والمزامنة السحابية ====================
+  static void saveBatchGrades({
+    required String courseName,
+    required Map<int, GradeEntry> newGrades,
+  }) {
+    if (_isResultLocked || !_activeRole.canEditGrades) return;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final courseGrades = _gradesMap.putIfAbsent(courseName, () => {});
+    newGrades.forEach((sid, g) {
+      g.updatedAtMs = nowMs;
+      final existing = courseGrades[sid];
+      if (existing != null && existing.secretNumber != null) {
+        g.secretNumber ??= existing.secretNumber;
+      }
+      courseGrades[sid] = g;
+    });
+    logAudit(
+      action: '📊 استيراد دفعة درجات',
+      details:
+          'تم رصد درجات (${newGrades.length}) طالب آلياً في مقرر [$courseName]',
+    );
+    _autoSave();
+  }
 
+  // ==================== الحفظ المحلي والنسخ الاحتياطي JSON ====================
   static Map<String, dynamic> buildExportPayloadMap(
-      String academicYear, String semesterName) {
+      String year, String semester) {
     return {
-      'system': '${_settings.universityNameEn} - ${_settings.facultyNameEn}',
-      'level': _settings.levelNameAr,
-      'academicYear': academicYear,
-      'semesterName': semesterName,
-      'exportedAt': DateTime.now().toIso8601String(),
-      'institutionSettings': _settings.toJson(),
+      'academicYear': year,
+      'semesterName': semester,
       'isResultLocked': _isResultLocked,
       'lockedAt': _lockedAt,
       'lockedBy': _lockedBy,
       'lockReason': _lockReason,
+      'settings': _settings.toJson(),
       'studentsCount': _students.length,
       'coursesCount': _courses.length,
       'auditLogs': _auditLogs.map((e) => e.toJson()).toList(),
-      'students': _students
-          .map((s) => {
-                'id': s.id,
-                'name': s.name,
-                'department': s.department,
-                'status': s.status,
-                'levelLabel': s.levelLabel,
-                'previousEarnedHours': s.previousEarnedHours,
-                'previousCgpa': s.previousCgpa,
-                'registeredHours': s.registeredHours,
-                'enrolledCourses': s.enrolledCourses,
-                'consecutiveProbationCount': s.consecutiveProbationCount,
-              })
-          .toList(),
-      'courses': _courses
-          .map((c) => {
-                'id': c.id,
-                'name': c.name,
-                'code': c.code,
-                'creditHours': c.creditHours,
-                'instructor': c.instructor,
-                'examDate': c.examDate,
-                'courseType': c.courseType,
-                'isGeneralRequirement': c.isGeneralRequirement,
-                'departments': c.departments,
-              })
-          .toList(),
-      'grades': _gradesMap.map((course, grades) => MapEntry(
-            course,
-            grades.map((id, g) => MapEntry(
-                  id.toString(),
-                  {
-                    'secretNumber': g.secretNumber,
-                    'attendance5': g.attendance5,
-                    'practical10': g.practical10,
-                    'midterm15': g.midterm15,
-                    'oral10': g.oral10,
-                    'written60': g.written60,
-                    'specialStatus': g.specialStatus,
-                    'directCoursework40': g.directCoursework40,
-                    'graceMarksAdded': g.graceMarksAdded,
-                    'writtenGraceApplied': g.writtenGraceApplied,
-                  },
-                )),
+      'appeals': _appeals.map((e) => e.toJson()).toList(),
+      'students': _students.map((s) => s.toJson()).toList(),
+      'courses': _courses.map((c) => c.toJson()).toList(),
+      'grades': _gradesMap.map((cName, sMap) => MapEntry(
+            cName,
+            sMap.map((sid, g) => MapEntry(sid.toString(), g.toJson())),
           )),
     };
   }
 
-  static String getBackupJsonString(String academicYear, String semesterName) {
-    final backupData = buildExportPayloadMap(academicYear, semesterName);
-    return const JsonEncoder.withIndent('  ').convert(backupData);
+  static String getBackupJsonString(String year, String semester) {
+    return const JsonEncoder.withIndent('  ')
+        .convert(buildExportPayloadMap(year, semester));
   }
 
-  static Map<String, dynamic> restoreDatabaseFromJson(String rawJson) {
+  static void exportDatabaseBackup(String year, String semester) {
+    final jsonStr = getBackupJsonString(year, semester);
+    final safeLevel = _settings.levelNameAr.replaceAll(' ', '_');
+    final safeYear = year.replaceAll('/', '_');
+    final ts = DateTime.now().millisecondsSinceEpoch;
+    downloadFile(
+      content: jsonStr,
+      fileName: 'نسخة_احتياطية_كنترول_${safeLevel}_${safeYear}_$ts.json',
+      mimeType: 'application/json',
+    );
+  }
+
+  static Map<String, dynamic> restoreDatabaseFromJson(String jsonStr) {
     try {
-      final Map<String, dynamic> data = jsonDecode(rawJson);
-      if (!data.containsKey('students') || !data.containsKey('courses')) {
+      final decoded = jsonDecode(jsonStr);
+      if (decoded is! Map) {
+        return {'success': false, 'message': 'صيغة ملف JSON غير صالحة.'};
+      }
+      final map = Map<String, dynamic>.from(decoded);
+      if (!map.containsKey('students') || !map.containsKey('courses')) {
         return {
           'success': false,
-          'message': 'ملف غير صالح: لا يحتوي على بنية كنترول صحيحة.'
+          'message': 'الملف لا يحتوي على جداول الطلاب والمقررات الخاصة بالكنترول.'
         };
       }
-      _restoreFromJson(rawJson);
-      _autoSave();
+
+      _applyPayloadMap(map);
       logAudit(
-        action: 'استعادة نسخة احتياطية',
+        action: '♻️ استعادة نسخة احتياطية (JSON)',
         details:
-            'تمت استعادة قاعدة البيانات (${_students.length} طالب، ${_courses.length} مقرر) من ملف JSON',
+            'تم استرجاع (${_students.length}) طالب و(${_courses.length}) مقرر بنجاح.',
       );
+      _autoSave();
+
       return {
         'success': true,
         'studentsCount': _students.length,
@@ -1314,32 +1450,19 @@ class DatabaseService {
         'semester': _semesterName,
       };
     } catch (e) {
-      return {'success': false, 'message': 'خطأ أثناء قراءة الملف: $e'};
+      return {'success': false, 'message': 'تعذر قراءة الملف: $e'};
     }
   }
 
-  static bool restoreBackupFromJson(String rawJson) {
+  static void _autoSave() {
     try {
-      _restoreFromJson(rawJson);
-      _autoSave();
-      return true;
-    } catch (e) {
-      debugPrint('Error restoring backup: $e');
-      return false;
-    }
-  }
-
-  static void exportDatabaseBackup(String academicYear, String semesterName,
-      {bool openGoogleDrive = false}) {
-    final jsonString = getBackupJsonString(academicYear, semesterName);
-    final safeLevel = _settings.levelNameAr.replaceAll(' ', '_');
-    final filename =
-        'نسخة_كنترول_${safeLevel}_${academicYear.replaceAll('/', '_')}_${DateTime.now().millisecondsSinceEpoch}.json';
-
-    ReportService.downloadDocument(
-      content: jsonString,
-      fileName: filename,
-      mimeType: 'application/json',
-    );
+      final jsonStr =
+          jsonEncode(buildExportPayloadMap(_academicYear, _semesterName));
+      SharedPreferences.getInstance().then((prefs) {
+        prefs.setString(_storageKey, jsonStr);
+      });
+      persistData(_storageKey, jsonStr);
+      SupabaseService.scheduleAutoPush();
+    } catch (_) {}
   }
 }
