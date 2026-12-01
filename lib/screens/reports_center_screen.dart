@@ -1,5 +1,6 @@
 // lib/screens/reports_center_screen.dart
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../models/control_models.dart';
 import '../services/database_service.dart';
 import '../services/report_service.dart';
@@ -38,10 +39,26 @@ class ReportsCenterScreen extends StatefulWidget {
 }
 
 class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
-  int _committeeCapacity = 20;
+  final TextEditingController _committeeCapacityController =
+      TextEditingController(text: '20');
+  final TextEditingController _committeeNameController =
+      TextEditingController();
+
   int _selectedCommitteeNumber = 0;
   int _selectedStudentId = 0;
   bool _publicSheetIncludeNames = true;
+
+  int get _parsedCommitteeCapacity {
+    final val = int.tryParse(_committeeCapacityController.text.trim()) ?? 20;
+    return val < 1 ? 1 : val;
+  }
+
+  @override
+  void dispose() {
+    _committeeCapacityController.dispose();
+    _committeeNameController.dispose();
+    super.dispose();
+  }
 
   CourseMetadata get _activeCourse => widget.courses.firstWhere(
         (c) => c.name == widget.selectedCourseName,
@@ -93,15 +110,17 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
     final enrolled = _activeCourseStudents;
     final courseGrades =
         DatabaseService.getGradesForCourse(_activeCourse.name);
-    final totalComm = enrolled.isEmpty
-        ? 1
-        : ((enrolled.length - 1) ~/ _committeeCapacity) + 1;
+    final capacity = _parsedCommitteeCapacity;
+    final totalComm =
+        enrolled.isEmpty ? 1 : ((enrolled.length - 1) ~/ capacity) + 1;
     final validComm =
         _selectedCommitteeNumber <= totalComm ? _selectedCommitteeNumber : 0;
 
     final studentChoices = widget.filteredStudents.isNotEmpty
         ? widget.filteredStudents
         : widget.allStudents;
+
+    final customCommName = _committeeNameController.text.trim();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -138,25 +157,60 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
                       },
                     ),
                   const SizedBox(width: 14),
-                  const Text('سعة اللجنة:',
+                  const Text('عدد طلاب اللجنة:',
                       style: TextStyle(fontWeight: FontWeight.bold)),
                   const SizedBox(width: 6),
-                  DropdownButton<int>(
-                    value: _committeeCapacity,
-                    items: [15, 20, 25, 30, 40]
-                        .map((cap) => DropdownMenuItem(
-                              value: cap,
-                              child: Text('$cap طالب'),
-                            ))
-                        .toList(),
-                    onChanged: (v) {
-                      if (v != null) {
+                  SizedBox(
+                    width: 82,
+                    height: 36,
+                    child: TextField(
+                      controller: _committeeCapacityController,
+                      keyboardType: TextInputType.number,
+                      textAlign: TextAlign.center,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w900,
+                        fontSize: 13,
+                      ),
+                      decoration: InputDecoration(
+                        hintText: '20',
+                        contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 6),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                      ),
+                      onChanged: (_) {
                         setState(() {
-                          _committeeCapacity = v;
                           _selectedCommitteeNumber = 0;
                         });
-                      }
-                    },
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  const Text('اسم اللجنة:',
+                      style: TextStyle(fontWeight: FontWeight.bold)),
+                  const SizedBox(width: 6),
+                  SizedBox(
+                    width: 190,
+                    height: 36,
+                    child: TextField(
+                      controller: _committeeNameController,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 12.5,
+                      ),
+                      decoration: InputDecoration(
+                        hintText: 'مثال: مدرج 1 / لجنة الدمج',
+                        hintStyle: const TextStyle(fontSize: 11.5),
+                        contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 6),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                      ),
+                      onChanged: (_) => setState(() {}),
+                    ),
                   ),
                   const SizedBox(width: 10),
                   DropdownButton<int>(
@@ -226,8 +280,9 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
             children: [
               ControlReportActionCard(
                 title: '1. كشف حضور وانصراف اللجان',
-                subtitle:
-                    'طباعة كشوف التوقيعات ($totalComm لجان) شاملة مقر القاعة والمدرج.',
+                subtitle: customCommName.isNotEmpty
+                    ? '$customCommName ($totalComm لجان × $capacity طالب).'
+                    : 'طباعة كشوف التوقيعات ($totalComm لجان × $capacity طالب).',
                 icon: Icons.fact_check_rounded,
                 accentColor: PremiumColors.csBlue,
                 isDark: widget.isDark,
@@ -238,8 +293,9 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
                     academicYear: DatabaseService.academicYear,
                     semesterName: DatabaseService.semesterName,
                     departmentFilter: widget.selectedDepartmentFilter,
-                    committeeSize: _committeeCapacity,
+                    committeeSize: capacity,
                     committeeIndex: validComm,
+                    customCommitteeName: customCommName,
                   );
                   ReportService.printDocument(html);
                 },
@@ -250,8 +306,9 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
                     academicYear: DatabaseService.academicYear,
                     semesterName: DatabaseService.semesterName,
                     departmentFilter: widget.selectedDepartmentFilter,
-                    committeeSize: _committeeCapacity,
+                    committeeSize: capacity,
                     committeeIndex: validComm,
+                    customCommitteeName: customCommName,
                   );
                   ReportService.downloadDocument(
                     content: html,
@@ -452,7 +509,8 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
                   );
                   ReportService.downloadDocument(
                     content: html,
-                    fileName: 'أوائل_الدفعة_${widget.selectedDepartmentFilter}.xls',
+                    fileName:
+                        'أوائل_الدفعة_${widget.selectedDepartmentFilter}.xls',
                     mimeType: 'application/vnd.ms-excel',
                   );
                 },

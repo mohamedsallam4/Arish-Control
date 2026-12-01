@@ -84,15 +84,18 @@ class ReportService {
     String? departmentFilter,
     int committeeSize = 20,
     int committeeIndex = 0,
+    String? customCommitteeName,
   }) {
+    final int safeCommitteeSize = committeeSize < 1 ? 1 : committeeSize;
     final filtered = List<StudentRecord>.from(
         departmentFilter == null || departmentFilter == 'ALL'
             ? enrolledStudents
             : enrolledStudents.where((s) => s.department == departmentFilter));
     filtered.sort((a, b) => a.id.compareTo(b.id));
 
-    final int totalCommittees =
-        filtered.isEmpty ? 1 : ((filtered.length - 1) ~/ committeeSize) + 1;
+    final int totalCommittees = filtered.isEmpty
+        ? 1
+        : ((filtered.length - 1) ~/ safeCommitteeSize) + 1;
 
     final List<int> targetCommittees = committeeIndex == 0
         ? List.generate(totalCommittees, (i) => i + 1)
@@ -146,10 +149,10 @@ class ReportService {
 
     for (int tIdx = 0; tIdx < targetCommittees.length; tIdx++) {
       final cNum = targetCommittees[tIdx];
-      final start = (cNum - 1) * committeeSize;
-      final end = (start + committeeSize > filtered.length)
+      final start = (cNum - 1) * safeCommitteeSize;
+      final end = (start + safeCommitteeSize > filtered.length)
           ? filtered.length
-          : start + committeeSize;
+          : start + safeCommitteeSize;
       final committeeStudents = (start < filtered.length)
           ? filtered.sublist(start, end)
           : <StudentRecord>[];
@@ -158,6 +161,12 @@ class ReportService {
       final wrapperClass =
           isLast ? 'report-wrapper' : 'report-wrapper page-break';
       final assignedHall = _cfg.getHallForCommittee(cNum);
+      final customName = customCommitteeName?.trim() ?? '';
+      final badgeText = customName.isNotEmpty
+          ? (totalCommittees == 1
+              ? customName
+              : '$customName — لجنة رقم ($cNum) من ($totalCommittees)')
+          : 'لجنة رقم ($cNum) من ($totalCommittees) — مقر اللجنة: ${assignedHall.name} (${assignedHall.building})';
 
       sb.writeln('<div class="$wrapperClass">');
 
@@ -165,8 +174,7 @@ class ReportService {
         reportTitle: 'كشف توقيعات وحضور وانصراف طلاب ${_cfg.levelNameAr}',
         academicYear: academicYear,
         semesterName: semesterName,
-        badgeLabel:
-            'لجنة رقم ($cNum) من ($totalCommittees) — مقر اللجنة: ${assignedHall.name} (${assignedHall.building})',
+        badgeLabel: badgeText,
         badgeColor: '#1E3A8A',
       ));
 
