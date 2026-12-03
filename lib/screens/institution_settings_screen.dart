@@ -28,6 +28,8 @@ class _InstitutionSettingsScreenState extends State<InstitutionSettingsScreen> {
   late TextEditingController _facArCtrl;
   late TextEditingController _facEnCtrl;
   late TextEditingController _levelNameCtrl;
+  late TextEditingController _academicYearCtrl;
+  late String _selectedSemester;
   late TextEditingController _gradHoursCtrl;
   late TextEditingController _gradCgpaCtrl;
   late int _levelNumber;
@@ -68,6 +70,16 @@ class _InstitutionSettingsScreenState extends State<InstitutionSettingsScreen> {
     _facArCtrl = TextEditingController(text: s.facultyNameAr);
     _facEnCtrl = TextEditingController(text: s.facultyNameEn);
     _levelNameCtrl = TextEditingController(text: s.levelNameAr);
+    _academicYearCtrl =
+        TextEditingController(text: DatabaseService.academicYear);
+    const validSemesters = [
+      'الفصل الدراسي الأول (الخريف)',
+      'الفصل الدراسي الثاني (الربيع)',
+      'الفصل الدراسي الصيفي (Summer)',
+    ];
+    _selectedSemester = validSemesters.contains(DatabaseService.semesterName)
+        ? DatabaseService.semesterName
+        : validSemesters.first;
     _gradHoursCtrl =
         TextEditingController(text: s.requiredGraduationHours.toString());
     _gradCgpaCtrl =
@@ -115,6 +127,7 @@ class _InstitutionSettingsScreenState extends State<InstitutionSettingsScreen> {
     _facArCtrl.dispose();
     _facEnCtrl.dispose();
     _levelNameCtrl.dispose();
+    _academicYearCtrl.dispose();
     _gradHoursCtrl.dispose();
     _gradCgpaCtrl.dispose();
     _presidentCtrl.dispose();
@@ -353,6 +366,10 @@ class _InstitutionSettingsScreenState extends State<InstitutionSettingsScreen> {
     );
 
     await DatabaseService.updateInstitutionSettings(updatedSettings);
+    DatabaseService.updateAcademicTerm(
+      newAcademicYear: _academicYearCtrl.text,
+      newSemesterName: _selectedSemester,
+    );
     await DatabaseService.updateActiveProfileCredentials(
       newTitle: _profileTitleCtrl.text.trim(),
       newUsername: _headUserCtrl.text.trim(),
@@ -509,8 +526,52 @@ class _InstitutionSettingsScreenState extends State<InstitutionSettingsScreen> {
 
                       _buildSectionHeader(
                           Icons.account_tree_rounded,
-                          '2. المستوى الدراسي، التشعيب، ومتطلبات التخرج (Graduation Requirements)',
+                          '2. العام الجامعي، المستوى الدراسي، التشعيب، ومتطلبات التخرج',
                           PremiumColors.isTeal),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextFormField(
+                              controller: _academicYearCtrl,
+                              decoration: const InputDecoration(
+                                labelText: 'العام الجامعي (تحديد يدوي)',
+                                hintText: 'مثال: 2025/2026 أو 2026/2027',
+                                prefixIcon: Icon(Icons.calendar_month_rounded),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: DropdownButtonFormField<String>(
+                              value: _selectedSemester,
+                              decoration: const InputDecoration(
+                                labelText: 'الفصل الدراسي الحالي',
+                                prefixIcon: Icon(Icons.date_range_rounded),
+                              ),
+                              items: const [
+                                DropdownMenuItem(
+                                  value: 'الفصل الدراسي الأول (الخريف)',
+                                  child: Text('الفصل الدراسي الأول (الخريف)'),
+                                ),
+                                DropdownMenuItem(
+                                  value: 'الفصل الدراسي الثاني (الربيع)',
+                                  child: Text('الفصل الدراسي الثاني (الربيع)'),
+                                ),
+                                DropdownMenuItem(
+                                  value: 'الفصل الدراسي الصيفي (Summer)',
+                                  child: Text('الفصل الدراسي الصيفي (Summer)'),
+                                ),
+                              ],
+                              onChanged: (v) {
+                                if (v != null) {
+                                  setState(() => _selectedSemester = v);
+                                }
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
                       const SizedBox(height: 12),
                       Row(
                         children: [

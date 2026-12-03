@@ -311,48 +311,101 @@ class _CoursesConfigScreenState extends State<CoursesConfigScreen> {
     );
   }
 
-  void _confirmDeleteCourse(CourseMetadata course) {
+  void _openEditCurrentTermDialog() {
+    final yearCtrl =
+        TextEditingController(text: DatabaseService.academicYear);
+    const semesters = [
+      'الفصل الدراسي الأول (الخريف)',
+      'الفصل الدراسي الثاني (الربيع)',
+      'الفصل الدراسي الصيفي (Summer)',
+    ];
+    String currentSem = semesters.contains(DatabaseService.semesterName)
+        ? DatabaseService.semesterName
+        : semesters.first;
+
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Row(
-          children: [
-            Icon(Icons.warning_amber_rounded,
-                color: PremiumColors.dangerRuby, size: 26),
-            SizedBox(width: 8),
-            Text('تأكيد حذف مقرر دراسي',
-                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setModalState) => AlertDialog(
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+          title: const Row(
+            children: [
+              Icon(Icons.edit_calendar_rounded,
+                  color: PremiumColors.goldBright, size: 25),
+              SizedBox(width: 10),
+              Text('تحديد العام الجامعي والفصل الدراسي الحالي',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15.5)),
+            ],
+          ),
+          content: SizedBox(
+            width: 460,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  'سيتم اعتماد العام الجامعي والفصل الدراسي المحددين هنا في ترويسة كافة التقارير والشهادات دون المساس بالدرجات المرصودة.',
+                  style: TextStyle(fontSize: 12, color: Colors.grey),
+                ),
+                const SizedBox(height: 14),
+                TextFormField(
+                  controller: yearCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'العام الجامعي *',
+                    hintText: 'مثال: 2025/2026 أو 2026/2027',
+                    prefixIcon: Icon(Icons.calendar_today_rounded),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  value: currentSem,
+                  decoration: const InputDecoration(
+                    labelText: 'الفصل الدراسي',
+                    prefixIcon: Icon(Icons.date_range_rounded),
+                  ),
+                  items: semesters
+                      .map((s) => DropdownMenuItem(value: s, child: Text(s)))
+                      .toList(),
+                  onChanged: (v) {
+                    if (v != null) setModalState(() => currentSem = v);
+                  },
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('إلغاء'),
+            ),
+            FilledButton.icon(
+              style: FilledButton.styleFrom(
+                  backgroundColor: PremiumColors.successEmerald),
+              onPressed: () {
+                final y = yearCtrl.text.trim();
+                if (y.isEmpty) return;
+                DatabaseService.updateAcademicTerm(
+                  newAcademicYear: y,
+                  newSemesterName: currentSem,
+                );
+                widget.onDatabaseChanged();
+                Navigator.pop(ctx);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                        '📅 تم تحديث العام الجامعي إلى [$y — $currentSem] بنجاح!'),
+                    backgroundColor: PremiumColors.successEmerald,
+                  ),
+                );
+              },
+              icon: const Icon(Icons.check_circle_rounded, size: 18),
+              label: const Text('حفظ العام الجامعي'),
+            ),
           ],
         ),
-        content: Text(
-          'هل أنت متأكد من حذف مقرر [${course.code} — ${course.name}] من الكنترول؟\nسيتم إزالة المقرر من جداول الطلاب المسجلين به.',
-          style: const TextStyle(height: 1.5),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('إلغاء'),
-          ),
-          FilledButton.icon(
-            style: FilledButton.styleFrom(
-                backgroundColor: PremiumColors.dangerRuby),
-            onPressed: () {
-              DatabaseService.deleteCourse(course.name);
-              widget.onDatabaseChanged();
-              Navigator.pop(ctx);
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text('🗑️ تم حذف مقرر [${course.name}] بنجاح.'),
-                  backgroundColor: PremiumColors.dangerRuby,
-                ),
-              );
-            },
-            icon: const Icon(Icons.delete_forever_rounded, size: 18),
-            label: const Text('نعم، حذف المقرر'),
-          ),
-        ],
       ),
-    );
+    ).whenComplete(() => yearCtrl.dispose());
   }
 
   void _openRolloverSemesterDialog() {
@@ -483,6 +536,57 @@ class _CoursesConfigScreenState extends State<CoursesConfigScreen> {
     );
   }
 
+  /// نافذة تأكيد حذف المقرر الدراسي وإزالته من جداول تسجيل الطلاب
+  void _confirmDeleteCourse(CourseMetadata course) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        title: Row(
+          children: [
+            const Icon(Icons.warning_amber_rounded,
+                color: PremiumColors.dangerRuby, size: 26),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                'تأكيد حذف المقرر: ${course.name} (${course.code})',
+                style:
+                    const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+              ),
+            ),
+          ],
+        ),
+        content: const Text(
+          'سيتم حذف هذا المقرر وجميع درجاته المرصودة وإزالته من جداول تسجيل الطلاب.\nهل أنت متأكد من المتابعة؟',
+          style: TextStyle(fontSize: 13),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(
+                backgroundColor: PremiumColors.dangerRuby),
+            onPressed: () {
+              DatabaseService.deleteCourse(course.name);
+              widget.onDatabaseChanged();
+              Navigator.pop(ctx);
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text('🗑️ تم حذف مقرر [${course.name}] بنجاح.'),
+                  backgroundColor: PremiumColors.dangerRuby,
+                ),
+              );
+            },
+            icon: const Icon(Icons.delete_forever_rounded, size: 18),
+            label: const Text('تأكيد الحذف'),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final canEdit = !DatabaseService.isResultLocked &&
@@ -558,6 +662,17 @@ class _CoursesConfigScreenState extends State<CoursesConfigScreen> {
                     ),
                     const SizedBox(width: 10),
                     FilledButton.icon(
+                      onPressed: canEdit ? () => _openCourseFormDialog() : null,
+                      icon: const Icon(Icons.library_add_rounded, size: 18),
+                      label: const Text('إضافة مقرر جديد'),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: PremiumColors.successEmerald,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 11),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton.icon(
                       onPressed: () {
                         final safeYear =
                             DatabaseService.academicYear.replaceAll('/', '_');
@@ -584,15 +699,10 @@ class _CoursesConfigScreenState extends State<CoursesConfigScreen> {
                       ),
                     ),
                     const SizedBox(width: 8),
-                    FilledButton.icon(
-                      onPressed: canEdit ? () => _openCourseFormDialog() : null,
-                      icon: const Icon(Icons.add_circle_rounded, size: 18),
-                      label: const Text('إضافة مقرر جديد'),
-                      style: FilledButton.styleFrom(
-                        backgroundColor: PremiumColors.successEmerald,
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 14, vertical: 11),
-                      ),
+                    OutlinedButton.icon(
+                      onPressed: canEdit ? _openEditCurrentTermDialog : null,
+                      icon: const Icon(Icons.edit_calendar_rounded, size: 17),
+                      label: const Text('تعديل العام / الفصل'),
                     ),
                     const SizedBox(width: 8),
                     FilledButton.icon(

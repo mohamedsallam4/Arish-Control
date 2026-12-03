@@ -23,6 +23,7 @@ class SupabaseService {
   static SupabaseClient? _client;
   static RealtimeChannel? _realtimeChannel;
   static Timer? _debouncePushTimer;
+  static Timer? _periodicPollTimer;
 
   static String _projectUrl = defaultProjectUrl;
   static String _anonKey = defaultAnonKey;
@@ -205,6 +206,7 @@ class SupabaseService {
 
   static void _subscribeToRealtimeChanges() {
     if (_client == null) return;
+    _startPeriodicSyncPoll();
     try {
       _realtimeChannel = _client!
           .channel('arish_control_live_sync')
@@ -222,7 +224,37 @@ class SupabaseService {
     }
   }
 
+  static void _startPeriodicSyncPoll() {
+    _periodicPollTimer?.cancel();
+    if (!_realtimeEnabled || !isConnected) return;
+    _periodicPollTimer = Timer.periodic(const Duration(seconds: 5), (_) async {
+      if (!isConnected || !_realtimeEnabled || _isSyncing) return;
+      try {
+        final profile = DatabaseService.activeProfile;
+        if (profile == null) return;
+        final row = await _client!
+            .from('control_states')
+            .select('profile_id, updated_by, payload')
+            .eq('profile_id', profile.id)
+            .maybeSingle();
+        if (row != null) {
+          final updatedBy = row['updated_by']?.toString() ?? '';
+          if (updatedBy.endsWith('@$_deviceSessionId')) return;
+          if (row['payload'] is Map) {
+            await _handleRemoteStateChange({
+              'profile_id': row['profile_id'],
+              'updated_by': updatedBy,
+              'payload': row['payload'],
+            });
+          }
+        }
+      } catch (_) {}
+    });
+  }
+
   static Future<void> _disposeRealtimeChannel() async {
+    _periodicPollTimer?.cancel();
+    _periodicPollTimer = null;
     try {
       if (_realtimeChannel != null && _client != null) {
         await _client!.removeChannel(_realtimeChannel!);

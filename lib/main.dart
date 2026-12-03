@@ -762,6 +762,7 @@ class _ControlMainShellState extends State<ControlMainShell> {
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
+                      // 1. شارة الصلاحية الحالية
                       Container(
                         padding: const EdgeInsets.symmetric(
                             horizontal: 10, vertical: 7),
@@ -777,26 +778,49 @@ class _ControlMainShellState extends State<ControlMainShell> {
                         ),
                       ),
                       const SizedBox(width: 8),
-                      FilledButton.icon(
+
+                      // 2. تحديد وتعديل العام الجامعي
+                      OutlinedButton.icon(
+                        onPressed: (!DatabaseService.isResultLocked &&
+                                role.canEditStructure)
+                            ? _openQuickAcademicTermDialog
+                            : null,
+                        icon: const Icon(Icons.calendar_month_rounded,
+                            size: 16, color: PremiumColors.goldBright),
+                        label: Text(
+                          'العام: $_academicYear',
+                          style: const TextStyle(
+                              fontSize: 11.5, fontWeight: FontWeight.bold),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+
+                      // 3. مدقق التخرج وإخلاء الطرف
+                      FilledButton.tonalIcon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor:
+                              PremiumColors.successEmerald.withOpacity(0.16),
+                          foregroundColor: PremiumColors.successEmerald,
+                        ),
                         onPressed: () => showGraduationAuditDialog(
                           context: context,
                           isDark: widget.isDark,
                           departmentFilter: _selectedDepartmentFilter,
                         ),
                         icon: const Icon(Icons.school_rounded, size: 16),
-                        label: const Text(
-                          'تدقيق التخرج',
-                          style: TextStyle(
-                              fontSize: 12, fontWeight: FontWeight.bold),
-                        ),
-                        style: FilledButton.styleFrom(
-                          backgroundColor: const Color(0xFF059669),
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 12, vertical: 9),
-                        ),
+                        label: const Text('تدقيق التخرج',
+                            style: TextStyle(
+                                fontSize: 11.5, fontWeight: FontWeight.bold)),
                       ),
                       const SizedBox(width: 8),
-                      FilledButton.icon(
+
+                      // 4. بوابة أعضاء هيئة التدريس
+                      FilledButton.tonalIcon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor:
+                              PremiumColors.isTeal.withOpacity(0.16),
+                          foregroundColor: PremiumColors.isTeal,
+                        ),
                         onPressed: () => showDoctorPortalSubmissionsDialog(
                           context: context,
                           isDark: widget.isDark,
@@ -806,26 +830,23 @@ class _ControlMainShellState extends State<ControlMainShell> {
                           },
                         ),
                         icon: const Icon(Icons.co_present_rounded, size: 16),
-                        label: const Text(
-                          'بوابة الأساتذة',
-                          style: TextStyle(
-                              fontSize: 12, fontWeight: FontWeight.bold),
-                        ),
-                        style: FilledButton.styleFrom(
-                          backgroundColor: PremiumColors.isTeal,
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 12, vertical: 9),
-                        ),
+                        label: const Text('بوابة الأساتذة',
+                            style: TextStyle(
+                                fontSize: 11.5, fontWeight: FontWeight.bold)),
                       ),
                       const SizedBox(width: 8),
-                      FilledButton.icon(
+
+                      // 5. الأرشيف السنوي المقفل
+                      FilledButton.tonalIcon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor:
+                              PremiumColors.csBlue.withOpacity(0.16),
+                          foregroundColor: const Color(0xFF60A5FA),
+                        ),
                         onPressed: () => showMultiYearArchiveDialog(
                           context: context,
                           isDark: widget.isDark,
-                          onArchiveCreated: () {
-                            setState(() {});
-                            _triggerAutoSyncIfEnabled();
-                          },
+                          onArchiveCreated: () => setState(() {}),
                         ),
                         icon: const Icon(Icons.inventory_2_rounded, size: 16),
                         label: Text(
@@ -833,16 +854,18 @@ class _ControlMainShellState extends State<ControlMainShell> {
                               ? 'الأرشيف ($archivesCount)'
                               : 'الأرشيف',
                           style: const TextStyle(
-                              fontSize: 12, fontWeight: FontWeight.bold),
-                        ),
-                        style: FilledButton.styleFrom(
-                          backgroundColor: PremiumColors.royalNavy,
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 12, vertical: 9),
+                              fontSize: 11.5, fontWeight: FontWeight.bold),
                         ),
                       ),
                       const SizedBox(width: 8),
-                      FilledButton.icon(
+
+                      // 6. وحدة التظلمات وإعادة الرصد
+                      FilledButton.tonalIcon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor:
+                              const Color(0xFFB45309).withOpacity(0.18),
+                          foregroundColor: const Color(0xFFF59E0B),
+                        ),
                         onPressed: _openAppealsManagerDialog,
                         icon: const Icon(Icons.gavel_rounded, size: 16),
                         label: Text(
@@ -850,16 +873,22 @@ class _ControlMainShellState extends State<ControlMainShell> {
                               ? 'التظلمات ($appealsCount)'
                               : 'التظلمات',
                           style: const TextStyle(
-                              fontSize: 12, fontWeight: FontWeight.bold),
-                        ),
-                        style: FilledButton.styleFrom(
-                          backgroundColor: const Color(0xFFB45309),
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 12, vertical: 9),
+                              fontSize: 11.5, fontWeight: FontWeight.bold),
                         ),
                       ),
                       const SizedBox(width: 8),
-                      FilledButton.icon(
+
+                      // 7. المزامنة السحابية الحية Supabase
+                      FilledButton.tonalIcon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: (isSupaConnected
+                                  ? PremiumColors.successEmerald
+                                  : Colors.amber)
+                              .withOpacity(0.18),
+                          foregroundColor: isSupaConnected
+                              ? const Color(0xFF34D399)
+                              : Colors.amber,
+                        ),
                         onPressed: () => showFullSupabaseSyncDialog(
                           context: context,
                           onStateUpdated: () =>
@@ -870,79 +899,91 @@ class _ControlMainShellState extends State<ControlMainShell> {
                               ? Icons.bolt_rounded
                               : Icons.cloud_sync_rounded,
                           size: 16,
-                          color: isSupaConnected
-                              ? Colors.amberAccent
-                              : Colors.white,
                         ),
                         label: Text(
-                          isSupaConnected ? 'Supabase (مباشر)' : 'Supabase',
+                          isSupaConnected
+                              ? 'Supabase (مباشر)'
+                              : 'ربط Supabase',
                           style: const TextStyle(
-                              fontSize: 12, fontWeight: FontWeight.bold),
-                        ),
-                        style: FilledButton.styleFrom(
-                          backgroundColor: isSupaConnected
-                              ? const Color(0xFF047857)
-                              : const Color(0xFF334155),
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 12, vertical: 9),
+                              fontSize: 11.5, fontWeight: FontWeight.bold),
                         ),
                       ),
                       const SizedBox(width: 8),
-                      FilledButton.icon(
+
+                      // 8. محرك قواعد الرأفة
+                      FilledButton.tonalIcon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor:
+                              const Color(0xFF7C3AED).withOpacity(0.20),
+                          foregroundColor: const Color(0xFFC084FC),
+                        ),
                         onPressed:
                             role.canApplyMercy ? _openMercyEngineDialog : null,
                         icon: const Icon(Icons.auto_fix_high_rounded, size: 16),
                         label: Text(
                           mercyCount > 0
-                              ? 'الرأفة ($mercyCount)'
+                              ? 'قواعد الرأفة ($mercyCount)'
                               : 'قواعد الرأفة',
                           style: const TextStyle(
-                              fontSize: 12, fontWeight: FontWeight.bold),
-                        ),
-                        style: FilledButton.styleFrom(
-                          backgroundColor: const Color(0xFF7C3AED),
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 12, vertical: 9),
+                              fontSize: 11.5, fontWeight: FontWeight.bold),
                         ),
                       ),
                       const SizedBox(width: 8),
+
+                      // 9. الفاحص الذكي وتشميع / فك تشميع النتيجة
+                      FilledButton.tonalIcon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor:
+                              PremiumColors.dangerRuby.withOpacity(0.18),
+                          foregroundColor: const Color(0xFFF87171),
+                        ),
+                        onPressed: role.canLockOrUnlock
+                            ? (DatabaseService.isResultLocked
+                                ? _openUnlockResultDialog
+                                : _openLockResultDialog)
+                            : null,
+                        icon: Icon(
+                          DatabaseService.isResultLocked
+                              ? Icons.lock_open_rounded
+                              : Icons.lock_rounded,
+                          size: 16,
+                        ),
+                        label: Text(
+                          DatabaseService.isResultLocked
+                              ? 'فك التشميع'
+                              : 'فحص وتشميع النتيجة',
+                          style: const TextStyle(
+                              fontSize: 11.5, fontWeight: FontWeight.bold),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+
+                      // 10. سجل التدقيق والرقابة الأمني
                       OutlinedButton.icon(
                         onPressed: () => showAuditTrailDialog(
-                            context: context, isDark: widget.isDark),
+                          context: context,
+                          isDark: widget.isDark,
+                        ),
                         icon: const Icon(Icons.security_update_good_rounded,
                             size: 16),
                         label: Text(
                           'سجل الرقابة (${DatabaseService.getAuditLogs().length})',
-                          style: const TextStyle(
-                              fontSize: 12, fontWeight: FontWeight.bold),
+                          style: const TextStyle(fontSize: 11.5),
                         ),
                       ),
                       const SizedBox(width: 8),
-                      if (DatabaseService.isResultLocked)
-                        FilledButton.icon(
-                          onPressed: role.canLockOrUnlock
-                              ? _openUnlockResultDialog
-                              : null,
-                          icon: const Icon(Icons.lock_rounded,
-                              size: 16, color: Colors.white),
-                          label: const Text('مشمعة (فك القفل)',
-                              style: TextStyle(fontSize: 12)),
-                          style: FilledButton.styleFrom(
-                              backgroundColor: PremiumColors.dangerRuby),
-                        )
-                      else
-                        FilledButton.icon(
-                          onPressed: role.canLockOrUnlock
-                              ? _openLockResultDialog
-                              : null,
-                          icon: const Icon(Icons.lock_outline_rounded,
-                              size: 16, color: Colors.white),
-                          label: const Text('فحص وتشميع النتيجة',
-                              style: TextStyle(fontSize: 12)),
-                          style: FilledButton.styleFrom(
-                              backgroundColor: const Color(0xFF991B1B)),
-                        ),
+
+                      // 11. تصدير نسخة JSON احتياطية
+                      OutlinedButton.icon(
+                        onPressed: () => DatabaseService.exportDatabaseBackup(
+                            _academicYear, _semesterName),
+                        icon: const Icon(Icons.download_rounded, size: 16),
+                        label: const Text('تصدير JSON',
+                            style: TextStyle(fontSize: 11.5)),
+                      ),
                       const SizedBox(width: 8),
+
+                      // 12. استعادة نسخة JSON
                       OutlinedButton.icon(
                         onPressed: () => showRestoreBackupDialog(
                           context: context,
@@ -952,14 +993,16 @@ class _ControlMainShellState extends State<ControlMainShell> {
                         icon: const Icon(Icons.settings_backup_restore_rounded,
                             size: 16),
                         label: const Text('استعادة JSON',
-                            style: TextStyle(fontSize: 12)),
+                            style: TextStyle(fontSize: 11.5)),
                       ),
                       const SizedBox(width: 8),
+
+                      // 13. تبديل الكنترول / تسجيل الخروج
                       OutlinedButton.icon(
                         onPressed: widget.onLogout,
                         icon: const Icon(Icons.swap_horiz_rounded, size: 17),
                         label: const Text('تبديل الكنترول',
-                            style: TextStyle(fontSize: 12)),
+                            style: TextStyle(fontSize: 11.5)),
                         style: OutlinedButton.styleFrom(
                           foregroundColor: PremiumColors.dangerRuby,
                           side: const BorderSide(
@@ -1419,6 +1462,106 @@ class _ControlMainShellState extends State<ControlMainShell> {
   }
 
   // ==================== الدوال والنوافذ المساندة ====================
+  void _openQuickAcademicTermDialog() {
+    final yearCtrl = TextEditingController(text: _academicYear);
+    const semesters = [
+      'الفصل الدراسي الأول (الخريف)',
+      'الفصل الدراسي الثاني (الربيع)',
+      'الفصل الدراسي الصيفي (Summer)',
+    ];
+    String selectedSem = semesters.contains(_semesterName)
+        ? _semesterName
+        : semesters.first;
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setModalState) => AlertDialog(
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+          title: const Row(
+            children: [
+              Icon(Icons.calendar_month_rounded,
+                  color: PremiumColors.goldBright, size: 26),
+              SizedBox(width: 10),
+              Text(
+                'تحديد وتعديل العام الجامعي والفصل الدراسي',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15.5),
+              ),
+            ],
+          ),
+          content: SizedBox(
+            width: 450,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  'اكتب العام الجامعي المطلوب (مثل 2026/2027) وسيتم تطبيقه فوراً على كافة شاشات البرنامج والشهادات والتقارير:',
+                  style: TextStyle(fontSize: 12, color: Colors.grey),
+                ),
+                const SizedBox(height: 14),
+                TextFormField(
+                  controller: yearCtrl,
+                  autofocus: true,
+                  decoration: const InputDecoration(
+                    labelText: 'العام الجامعي *',
+                    hintText: '2026/2027',
+                    prefixIcon: Icon(Icons.edit_calendar_rounded),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  value: selectedSem,
+                  decoration: const InputDecoration(
+                    labelText: 'الفصل الدراسي',
+                    prefixIcon: Icon(Icons.date_range_rounded),
+                  ),
+                  items: semesters
+                      .map((s) => DropdownMenuItem(value: s, child: Text(s)))
+                      .toList(),
+                  onChanged: (v) {
+                    if (v != null) setModalState(() => selectedSem = v);
+                  },
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('إلغاء'),
+            ),
+            FilledButton.icon(
+              style: FilledButton.styleFrom(
+                  backgroundColor: PremiumColors.successEmerald),
+              onPressed: () {
+                final cleanYear = yearCtrl.text.trim();
+                if (cleanYear.isEmpty) return;
+                DatabaseService.updateAcademicTerm(
+                  newAcademicYear: cleanYear,
+                  newSemesterName: selectedSem,
+                );
+                setState(() {});
+                _triggerAutoSyncIfEnabled();
+                Navigator.pop(ctx);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                        '📅 تم اعتماد العام الجامعي [$cleanYear — $selectedSem] في المنظومة بالكامل!'),
+                    backgroundColor: PremiumColors.successEmerald,
+                  ),
+                );
+              },
+              icon: const Icon(Icons.check_circle_rounded, size: 18),
+              label: const Text('حفظ وتطبيق على البرنامج'),
+            ),
+          ],
+        ),
+      ),
+    ).whenComplete(() => yearCtrl.dispose());
+  }
+
   void _exportFullMasterExcel() {
     final content = ReportService.buildMasterResultExcelHtml(
       students: List<StudentRecord>.from(_students),

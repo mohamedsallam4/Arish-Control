@@ -126,7 +126,7 @@ class DatabaseService {
   /// ذاكرة التخزين المؤقتة لمعدلات الطلاب لتسريع الأداء ومنع إعادة الحساب المتكرر
   static final Map<int, StudentAcademicSummary> _summaryCache = {};
 
-  static String _academicYear = '2025/2026';
+  static String _academicYear = '2026/2027';
   static String _semesterName = 'الفصل الدراسي الأول (الخريف)';
 
   static bool _isResultLocked = false;
@@ -531,7 +531,7 @@ class DatabaseService {
 
   static void _applyPayloadMap(Map<String, dynamic> data) {
     _summaryCache.clear();
-    _academicYear = data['academicYear']?.toString() ?? '2025/2026';
+    _academicYear = data['academicYear']?.toString() ?? '2026/2027';
     _semesterName =
         data['semesterName']?.toString() ?? 'الفصل الدراسي الأول (الخريف)';
     _isResultLocked = data['isResultLocked'] == true;
@@ -721,6 +721,18 @@ class DatabaseService {
       action: '🏛️ تحديث إعدادات المؤسسة والهيكل',
       details:
           'تم تحديث هوية [${newSettings.universityNameAr} - ${newSettings.facultyNameAr}] والفرقة [${newSettings.levelNameAr}]',
+    );
+    _autoSave();
+  }
+
+  /// تحديث توزيع وأسماء وسعات اللجان الامتحانية (كل لجنة بسعة واسم ومقر مستقل)
+  static Future<void> updateExamHalls(List<ExamHallConfig> halls) async {
+    if (_isResultLocked || halls.isEmpty) return;
+    _settings.examHalls = halls;
+    logAudit(
+      action: '🏫 تحديث توزيع اللجان الامتحانية',
+      details:
+          'تم تحديث توزيع (${halls.length}) لجنة بسعات مخصصة: ${halls.map((h) => "${h.name} (${h.capacity})").join(" | ")}',
     );
     _autoSave();
   }
@@ -1739,6 +1751,31 @@ class DatabaseService {
     logAudit(
       action: '🗑️ حذف مقرر',
       details: 'تم حذف مقرر [$courseName] من الكنترول',
+    );
+    _autoSave();
+  }
+
+  /// تحديث العام الجامعي والفصل الدراسي يدوياً دون مسح الدرجات المرصودة
+  static void updateAcademicTerm({
+    required String newAcademicYear,
+    required String newSemesterName,
+  }) {
+    if (_isResultLocked || !_activeRole.canEditStructure) return;
+    final cleanYear = newAcademicYear.trim();
+    final cleanSem = newSemesterName.trim();
+    if (cleanYear.isEmpty || cleanSem.isEmpty) return;
+
+    final oldYear = _academicYear;
+    final oldSem = _semesterName;
+    if (oldYear == cleanYear && oldSem == cleanSem) return;
+
+    _academicYear = cleanYear;
+    _semesterName = cleanSem;
+
+    logAudit(
+      action: '📅 تعديل العام الجامعي / الفصل الدراسي',
+      details:
+          'تم تعديل العام الجامعي والفصل من [$oldYear — $oldSem] إلى [$_academicYear — $_semesterName]',
     );
     _autoSave();
   }

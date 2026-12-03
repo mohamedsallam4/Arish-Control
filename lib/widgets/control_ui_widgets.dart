@@ -238,7 +238,7 @@ class ControlKpiCard extends StatelessWidget {
   }
 }
 
-/// بطاقة تقرير رسمي في مركز التقارير
+/// بطاقة تقرير رسمي في مركز التقارير تدعم التصدير الثلاثي (PDF + Word + Excel) بنفس التنسيق
 class ControlReportActionCard extends StatelessWidget {
   final String title;
   final String subtitle;
@@ -247,6 +247,7 @@ class ControlReportActionCard extends StatelessWidget {
   final bool isDark;
   final VoidCallback onPrintPreview;
   final VoidCallback onDownloadWord;
+  final VoidCallback onDownloadExcel;
 
   const ControlReportActionCard({
     super.key,
@@ -257,6 +258,7 @@ class ControlReportActionCard extends StatelessWidget {
     required this.isDark,
     required this.onPrintPreview,
     required this.onDownloadWord,
+    required this.onDownloadExcel,
   });
 
   @override
@@ -313,35 +315,84 @@ class ControlReportActionCard extends StatelessWidget {
           const Divider(height: 12),
           Row(
             children: [
+              // 1. زر PDF (معاينة وطباعة)
               Expanded(
-                child: FilledButton.icon(
+                child: FilledButton(
                   style: FilledButton.styleFrom(
-                    backgroundColor: accentColor,
+                    backgroundColor: const Color(0xFFDC2626),
                     foregroundColor: Colors.white,
                     padding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                        const EdgeInsets.symmetric(horizontal: 4, vertical: 7),
                     minimumSize: Size.zero,
                   ),
                   onPressed: onPrintPreview,
-                  icon: const Icon(Icons.print_rounded, size: 15),
-                  label: const Text('طباعة / معاينة',
-                      style: TextStyle(fontSize: 11)),
+                  child: const FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.picture_as_pdf_rounded, size: 14),
+                        SizedBox(width: 4),
+                        Text('PDF',
+                            style: TextStyle(
+                                fontSize: 11, fontWeight: FontWeight.w900)),
+                      ],
+                    ),
+                  ),
                 ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 6),
+              // 2. زر Word (.doc) بنفس تنسيق الـ PDF
               Expanded(
-                child: OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: accentColor,
-                    side: BorderSide(color: accentColor.withOpacity(0.7)),
+                child: FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFF1D4ED8),
+                    foregroundColor: Colors.white,
                     padding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                        const EdgeInsets.symmetric(horizontal: 4, vertical: 7),
                     minimumSize: Size.zero,
                   ),
                   onPressed: onDownloadWord,
-                  icon: const Icon(Icons.description_rounded, size: 15),
-                  label: const Text('Excel / Word',
-                      style: TextStyle(fontSize: 11)),
+                  child: const FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.description_rounded, size: 14),
+                        SizedBox(width: 4),
+                        Text('Word',
+                            style: TextStyle(
+                                fontSize: 11, fontWeight: FontWeight.w900)),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              // 3. زر Excel (.xls) بنفس تنسيق الـ PDF
+              Expanded(
+                child: FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFF059669),
+                    foregroundColor: Colors.white,
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 4, vertical: 7),
+                    minimumSize: Size.zero,
+                  ),
+                  onPressed: onDownloadExcel,
+                  child: const FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.table_chart_rounded, size: 14),
+                        SizedBox(width: 4),
+                        Text('Excel',
+                            style: TextStyle(
+                                fontSize: 11, fontWeight: FontWeight.w900)),
+                      ],
+                    ),
+                  ),
                 ),
               ),
             ],
