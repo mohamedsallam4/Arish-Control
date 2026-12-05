@@ -23,17 +23,70 @@ typedef StudentAcademicSummary = ({
 /// خوارزمية التشفير القياسية SHA-256 بدون اعتماديات خارجية لتأمين الرموز السرية
 class _Sha256Helper {
   static const List<int> _k = [
-    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1,
-    0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
-    0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786,
-    0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147,
-    0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
-    0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
-    0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a,
-    0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
-    0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+    0x428a2f98,
+    0x71374491,
+    0xb5c0fbcf,
+    0xe9b5dba5,
+    0x3956c25b,
+    0x59f111f1,
+    0x923f82a4,
+    0xab1c5ed5,
+    0xd807aa98,
+    0x12835b01,
+    0x243185be,
+    0x550c7dc3,
+    0x72be5d74,
+    0x80deb1fe,
+    0x9bdc06a7,
+    0xc19bf174,
+    0xe49b69c1,
+    0xefbe4786,
+    0x0fc19dc6,
+    0x240ca1cc,
+    0x2de92c6f,
+    0x4a7484aa,
+    0x5cb0a9dc,
+    0x76f988da,
+    0x983e5152,
+    0xa831c66d,
+    0xb00327c8,
+    0xbf597fc7,
+    0xc6e00bf3,
+    0xd5a79147,
+    0x06ca6351,
+    0x14292967,
+    0x27b70a85,
+    0x2e1b2138,
+    0x4d2c6dfc,
+    0x53380d13,
+    0x650a7354,
+    0x766a0abb,
+    0x81c2c92e,
+    0x92722c85,
+    0xa2bfe8a1,
+    0xa81a664b,
+    0xc24b8b70,
+    0xc76c51a3,
+    0xd192e819,
+    0xd6990624,
+    0xf40e3585,
+    0x106aa070,
+    0x19a4c116,
+    0x1e376c08,
+    0x2748774c,
+    0x34b0bcb5,
+    0x391c0cb3,
+    0x4ed8aa4a,
+    0x5b9cca4f,
+    0x682e6ff3,
+    0x748f82ee,
+    0x78a5636f,
+    0x84c87814,
+    0x8cc70208,
+    0x90befffa,
+    0xa4506ceb,
+    0xbef9a3f7,
+    0xc67178f2
   ];
 
   static int _rotr(int x, int n) =>
@@ -53,8 +106,14 @@ class _Sha256Helper {
     bd.setUint32(padLen - 4, bitLen & 0xffffffff, Endian.big);
 
     final h = <int>[
-      0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
-      0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19
+      0x6a09e667,
+      0xbb67ae85,
+      0x3c6ef372,
+      0xa54ff53a,
+      0x510e527f,
+      0x9b05688c,
+      0x1f83d9ab,
+      0x5be0cd19
     ];
 
     final w = Uint32List(64);
@@ -109,7 +168,8 @@ class _Sha256Helper {
 
 class DatabaseService {
   static const String _profilesIndexKey = 'arish_control_profiles_index_v1';
-  static const String _activeProfileIdKey = 'arish_control_active_profile_id_v1';
+  static const String _activeProfileIdKey =
+      'arish_control_active_profile_id_v1';
 
   static List<ControlProfile> _profiles = [];
   static ControlProfile? _activeProfile;
@@ -122,6 +182,7 @@ class DatabaseService {
   static Map<String, Map<int, GradeEntry>> _gradesMap = {};
   static List<GradeAppealEntry> _appeals = [];
   static List<AcademicArchiveSnapshot> _archives = [];
+  static Set<String> _deletedArchiveIds = {};
 
   /// ذاكرة التخزين المؤقتة لمعدلات الطلاب لتسريع الأداء ومنع إعادة الحساب المتكرر
   static final Map<int, StudentAcademicSummary> _summaryCache = {};
@@ -493,6 +554,7 @@ class DatabaseService {
     _auditLogs = [];
     _appeals = [];
     _archives = [];
+    _deletedArchiveIds = {};
     _summaryCache.clear();
 
     String? raw;
@@ -542,6 +604,57 @@ class DatabaseService {
     if (data['settings'] is Map) {
       _settings = InstitutionSettings.fromJson(
           Map<String, dynamic>.from(data['settings'] as Map));
+      GradeEntry.configureAcademicRules(_settings);
+    }
+
+    if (data['activeProfile'] is Map && _activeProfile != null) {
+      final pMap = Map<String, dynamic>.from(data['activeProfile'] as Map);
+      if (pMap['title'] != null && pMap['title'].toString().trim().isNotEmpty) {
+        _activeProfile!.title = pMap['title'].toString().trim();
+      }
+      if (pMap['levelName'] != null) {
+        _activeProfile!.levelName = pMap['levelName'].toString();
+      }
+      if (pMap['username'] != null &&
+          pMap['username'].toString().trim().isNotEmpty) {
+        _activeProfile!.username = pMap['username'].toString().trim();
+      }
+      if (pMap['pin'] != null && pMap['pin'].toString().trim().isNotEmpty) {
+        _activeProfile!.pin = pMap['pin'].toString().trim();
+      }
+      if (pMap['operatorUsername'] != null &&
+          pMap['operatorUsername'].toString().trim().isNotEmpty) {
+        _activeProfile!.operatorUsername =
+            pMap['operatorUsername'].toString().trim();
+      }
+      if (pMap['operatorPin'] != null &&
+          pMap['operatorPin'].toString().trim().isNotEmpty) {
+        _activeProfile!.operatorPin = pMap['operatorPin'].toString().trim();
+      }
+      if (pMap['auditorUsername'] != null &&
+          pMap['auditorUsername'].toString().trim().isNotEmpty) {
+        _activeProfile!.auditorUsername =
+            pMap['auditorUsername'].toString().trim();
+      }
+      if (pMap['auditorPin'] != null &&
+          pMap['auditorPin'].toString().trim().isNotEmpty) {
+        _activeProfile!.auditorPin = pMap['auditorPin'].toString().trim();
+      }
+      final idx = _profiles.indexWhere((p) => p.id == _activeProfile!.id);
+      if (idx != -1) {
+        _profiles[idx] = _activeProfile!;
+      }
+      _saveProfilesIndex();
+    }
+
+    if (data['controlProfiles'] is List) {
+      final restoredProfiles = (data['controlProfiles'] as List)
+          .whereType<Map>()
+          .map((e) => ControlProfile.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+      if (restoredProfiles.isNotEmpty) {
+        importCloudProfiles(restoredProfiles);
+      }
     }
 
     if (data['auditLogs'] is List) {
@@ -554,62 +667,63 @@ class DatabaseService {
     }
 
     if (data['appeals'] is List) {
-      _appeals = (data['appeals'] as List)
-          .map((e) =>
-              GradeAppealEntry.fromJson(Map<String, dynamic>.from(e as Map)))
-          .toList();
-    } else {
-      _appeals = [];
-    }
+      if (data['deletedArchiveIds'] is List) {
+        _deletedArchiveIds = (data['deletedArchiveIds'] as List)
+            .map((e) => e.toString())
+            .where((e) => e.isNotEmpty)
+            .toSet();
+      }
 
-    if (data['archives'] is List) {
-      _archives = (data['archives'] as List)
-          .map((e) => AcademicArchiveSnapshot.fromJson(
-              Map<String, dynamic>.from(e as Map)))
-          .toList();
-    }
+      if (data['archives'] is List) {
+        _archives = (data['archives'] as List)
+            .map((e) => AcademicArchiveSnapshot.fromJson(
+                Map<String, dynamic>.from(e as Map)))
+            .where((a) => !_deletedArchiveIds.contains(a.id))
+            .toList();
+      }
 
-    if (data['courses'] is List) {
-      _courses = (data['courses'] as List)
-          .map((e) =>
-              CourseMetadata.fromJson(Map<String, dynamic>.from(e as Map)))
-          .toList();
-    } else {
-      _courses = [];
-    }
+      if (data['courses'] is List) {
+        _courses = (data['courses'] as List)
+            .map((e) =>
+                CourseMetadata.fromJson(Map<String, dynamic>.from(e as Map)))
+            .toList();
+      } else {
+        _courses = [];
+      }
 
-    if (data['students'] is List) {
-      _students = (data['students'] as List)
-          .map((e) =>
-              StudentRecord.fromJson(Map<String, dynamic>.from(e as Map)))
-          .toList();
-    } else {
-      _students = [];
-    }
+      if (data['students'] is List) {
+        _students = (data['students'] as List)
+            .map((e) =>
+                StudentRecord.fromJson(Map<String, dynamic>.from(e as Map)))
+            .toList();
+      } else {
+        _students = [];
+      }
 
-    _gradesMap = {};
-    if (data['grades'] is Map) {
-      (data['grades'] as Map).forEach((courseName, studentGradesMap) {
-        if (studentGradesMap is Map) {
-          final Map<int, GradeEntry> parsedCourseGrades = {};
-          studentGradesMap.forEach((sidKey, gVal) {
-            final sid = int.tryParse(sidKey.toString());
-            if (sid != null && gVal is Map) {
-              parsedCourseGrades[sid] = GradeEntry.fromJson(
-                  Map<String, dynamic>.from(gVal));
-            }
-          });
-          _gradesMap[courseName.toString()] = parsedCourseGrades;
-        }
-      });
+      _gradesMap = {};
+      if (data['grades'] is Map) {
+        (data['grades'] as Map).forEach((courseName, studentGradesMap) {
+          if (studentGradesMap is Map) {
+            final Map<int, GradeEntry> parsedCourseGrades = {};
+            studentGradesMap.forEach((sidKey, gVal) {
+              final sid = int.tryParse(sidKey.toString());
+              if (sid != null && gVal is Map) {
+                parsedCourseGrades[sid] =
+                    GradeEntry.fromJson(Map<String, dynamic>.from(gVal));
+              }
+            });
+            _gradesMap[courseName.toString()] = parsedCourseGrades;
+          }
+        });
+      }
     }
   }
 
   static Future<void> applyRemoteStateFromCloud(
       Map<String, dynamic> payload) async {
     _applyPayloadMap(payload);
-    final jsonStr = jsonEncode(
-        buildExportPayloadMap(_academicYear, _semesterName));
+    final jsonStr =
+        jsonEncode(buildExportPayloadMap(_academicYear, _semesterName));
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_storageKey, jsonStr);
@@ -650,7 +764,8 @@ class DatabaseService {
     final now = DateTime.now();
     final timeStr =
         '${now.year}/${now.month.toString().padLeft(2, '0')}/${now.day.toString().padLeft(2, '0')} ${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
-    final archiver = actor.trim().isEmpty ? _settings.controlHeadName : actor.trim();
+    final archiver =
+        actor.trim().isEmpty ? _settings.controlHeadName : actor.trim();
 
     final rawPayload = buildExportPayloadMap(_academicYear, _semesterName);
     rawPayload.remove('archives');
@@ -689,21 +804,58 @@ class DatabaseService {
   static bool deleteArchiveSnapshot({
     required String archiveId,
     required String pin,
+    String? fallbackTitle,
+    String? fallbackArchivedAt,
   }) {
     if (!_activeRole.canLockOrUnlock || !_verifySecurityPin(pin)) {
       return false;
     }
     final before = _archives.length;
-    _archives.removeWhere((a) => a.id == archiveId);
+    _archives.removeWhere((a) {
+      if (archiveId.isNotEmpty && a.id == archiveId) return true;
+      if (fallbackTitle != null &&
+          fallbackArchivedAt != null &&
+          a.archiveTitle == fallbackTitle &&
+          a.archivedAt == fallbackArchivedAt) {
+        return true;
+      }
+      return false;
+    });
     if (_archives.length < before) {
+      if (archiveId.isNotEmpty) {
+        _deletedArchiveIds.add(archiveId);
+      }
       logAudit(
         action: '🗑️ حذف سجل من الأرشيف',
-        details: 'تم حذف سجل أرشيفي رقم [$archiveId] بتصريح رئيس الكنترول.',
+        details:
+            'تم حذف سجل أرشيفي [${fallbackTitle ?? archiveId}] نهائياً بتصريح رئيس الكنترول.',
       );
       _autoSave();
+      if (SupabaseService.isConnected) {
+        SupabaseService.pushActiveControlState();
+      }
       return true;
     }
     return false;
+  }
+
+  /// استعادة سجل من الأرشيف ليصبح الفصل النشط الحالي
+  static bool restoreFromArchiveSnapshot(AcademicArchiveSnapshot snapshot) {
+    if (!_activeRole.canEditStructure) return false;
+    final cloned = Map<String, dynamic>.from(
+        jsonDecode(jsonEncode(snapshot.payload)) as Map);
+    cloned['isResultLocked'] = false;
+    cloned['lockedAt'] = null;
+    cloned['lockedBy'] = null;
+    cloned['lockReason'] = null;
+    _applyPayloadMap(cloned);
+    logAudit(
+      action: '♻️ استرجاع فصل من الأرشيف',
+      details:
+          'تمت استعادة [${snapshot.archiveTitle}] (${_students.length} طالب، ${_courses.length} مقرر) للعرض والمراجعة.',
+    );
+    _autoSave();
+    return true;
   }
 
   // ==================== تحديث إعدادات المؤسسة ====================
@@ -711,6 +863,7 @@ class DatabaseService {
       InstitutionSettings newSettings) async {
     if (!_activeRole.canEditStructure) return;
     _settings = newSettings;
+    GradeEntry.configureAcademicRules(_settings);
     _summaryCache.clear();
     if (_activeProfile != null) {
       _activeProfile!.levelName = newSettings.levelNameAr;
@@ -772,7 +925,7 @@ class DatabaseService {
             course.isGeneralRequirement || course.courseType == 'GENERAL';
         if (isGeneral) {
           if (!g.hasSpecialStatus &&
-              g.total100 >= 60.0 &&
+              g.total100 >= _settings.minCoursePassTotal &&
               g.passedWrittenThreshold) {
             semEarnedHours += course.creditHours;
           } else {
@@ -801,15 +954,16 @@ class DatabaseService {
     final totalCumEarned = student.previousEarnedHours + semEarnedHours;
 
     String standing = 'منتظم (Good Standing)';
-    if (totalCumEarned > 0 && liveCgpa < 2.0) {
-      standing = 'إنذار أكاديمي (CGPA < 2.00)';
+    if (totalCumEarned > 0 && liveCgpa < _settings.probationCgpaThreshold) {
+      standing =
+          'إنذار أكاديمي (CGPA < ${_settings.probationCgpaThreshold.toStringAsFixed(2)})';
     } else if (failedCoursesCount > 0) {
       standing = 'منقول بمواد ($failedCoursesCount)';
     } else if (incompleteCount > 0) {
       standing = 'مؤجل / غير مكتمل ($incompleteCount IC)';
     } else if (liveCgpa >= 3.4) {
       standing = 'ممتاز مع مرتبة الشرف';
-    } else if (liveCgpa >= 3.0) {
+    } else if (liveCgpa >= _settings.honorCgpaThreshold) {
       standing = 'جيد جداً (لائحة الشرف)';
     }
 
@@ -1081,9 +1235,7 @@ class DatabaseService {
           }
         }
 
-        if (enableCoursePassRescue &&
-            rawTotal < 60.0 &&
-            rawWritten >= 18.0) {
+        if (enableCoursePassRescue && rawTotal < 60.0 && rawWritten >= 18.0) {
           final neededPass = (60.0 - rawTotal).ceil();
           if (neededPass > 0 && neededPass <= allowedHere) {
             final simEntry = GradeEntry(
@@ -1568,8 +1720,7 @@ class DatabaseService {
         }
       }
 
-      final isProbation =
-          summary.totalCumEarned > 0 && summary.liveCgpa < 2.0;
+      final isProbation = summary.totalCumEarned > 0 && summary.liveCgpa < 2.0;
       if (isProbation || failedNames.isNotEmpty) {
         final totalProb = isProbation
             ? (st.consecutiveProbationCount + 1)
@@ -1784,15 +1935,27 @@ class DatabaseService {
     required String newAcademicYear,
     required String newSemesterName,
     required bool carryForwardGpa,
+    bool autoArchivePreviousTerm = true,
+    bool clearPreviousCourses = true,
   }) {
-    if (_isResultLocked || !_activeRole.canEditStructure) return;
+    if (!_activeRole.canEditStructure) return;
+
+    // 1. أرشفة الفصل السابق تلقائياً قبل تصفير بياناته ليظل متاحاً للرجوع إليه في أي وقت
+    if (autoArchivePreviousTerm &&
+        (_students.isNotEmpty || _courses.isNotEmpty)) {
+      archiveCurrentTermSnapshot(
+        archiveTitle:
+            'أرشيف تلقائي — $_academicYear — $_semesterName (${_settings.levelNameAr})',
+        actor: _settings.controlHeadName,
+      );
+    }
 
     if (carryForwardGpa) {
       for (int i = 0; i < _students.length; i++) {
         final st = _students[i];
         final summary = calculateStudentAcademicSummary(st);
-        final isProbation =
-            summary.totalCumEarned > 0 && summary.liveCgpa < 2.0;
+        final isProbation = summary.totalCumEarned > 0 &&
+            summary.liveCgpa < _settings.probationCgpaThreshold;
         final newProbCount =
             isProbation ? (st.consecutiveProbationCount + 1) : 0;
 
@@ -1803,25 +1966,48 @@ class DatabaseService {
           status: st.status,
           levelLabel: st.levelLabel,
           previousEarnedHours: summary.totalCumEarned,
-          previousCgpa:
-              double.parse(summary.liveCgpa.toStringAsFixed(3)),
+          previousCgpa: double.parse(summary.liveCgpa.toStringAsFixed(3)),
           registeredHours: 0,
           enrolledCourses: [],
           consecutiveProbationCount: newProbCount,
         );
       }
+    } else {
+      for (int i = 0; i < _students.length; i++) {
+        final st = _students[i];
+        _students[i] = StudentRecord(
+          id: st.id,
+          name: st.name,
+          department: st.department,
+          status: st.status,
+          levelLabel: st.levelLabel,
+          previousEarnedHours: st.previousEarnedHours,
+          previousCgpa: st.previousCgpa,
+          registeredHours: 0,
+          enrolledCourses: [],
+          consecutiveProbationCount: st.consecutiveProbationCount,
+        );
+      }
+    }
+
+    if (clearPreviousCourses) {
+      _courses.clear();
     }
 
     _academicYear = newAcademicYear;
     _semesterName = newSemesterName;
+    _isResultLocked = false;
+    _lockedAt = null;
+    _lockedBy = null;
+    _lockReason = null;
     _gradesMap.clear();
     _appeals.clear();
     invalidateSummaryCache();
 
     logAudit(
-      action: '🔄 ترحيل وفتح فصل دراسي جديد',
+      action: '🔄 أرشفة وفتح فصل دراسي جديد',
       details:
-          'تم فتح [$newSemesterName] للعام الجامعي [$newAcademicYear] (${carryForwardGpa ? "مع ترحيل المعدلات التراكمية" : "بدون ترحيل"})',
+          'تمت أرشفة الفصل السابق وفتح [$newSemesterName] للعام الجامعي [$newAcademicYear] وتصفير بيانات الترم السابق (${carryForwardGpa ? "مع ترحيل المعدلات التراكمية" : "بدون ترحيل"})',
     );
     _autoSave();
   }
@@ -1901,18 +2087,23 @@ class DatabaseService {
   static Map<String, dynamic> buildExportPayloadMap(
       String year, String semester) {
     return {
+      'schemaVersion': 2,
+      'exportedAt': DateTime.now().toIso8601String(),
       'academicYear': year,
       'semesterName': semester,
       'isResultLocked': _isResultLocked,
       'lockedAt': _lockedAt,
       'lockedBy': _lockedBy,
       'lockReason': _lockReason,
+      'activeProfile': _activeProfile?.toJson(),
+      'controlProfiles': _profiles.map((p) => p.toJson()).toList(),
       'settings': _settings.toJson(),
       'studentsCount': _students.length,
       'coursesCount': _courses.length,
       'auditLogs': _auditLogs.map((e) => e.toJson()).toList(),
       'appeals': _appeals.map((e) => e.toJson()).toList(),
       'archives': _archives.map((e) => e.toJson()).toList(),
+      'deletedArchiveIds': _deletedArchiveIds.toList(),
       'students': _students.map((s) => s.toJson()).toList(),
       'courses': _courses.map((c) => c.toJson()).toList(),
       'grades': _gradesMap.map((cName, sMap) => MapEntry(
@@ -1939,17 +2130,188 @@ class DatabaseService {
     );
   }
 
+  /// تصدير ملف JSON يحتوي على المقررات وأسماء الدكاترة فقط لتسهيل تعديلها وإعادة رفعها
+  static void exportCoursesOnlyJson() {
+    final payload = {
+      'coursesOnly': true,
+      'courses': _courses.map((c) => c.toJson()).toList(),
+    };
+    final jsonStr = const JsonEncoder.withIndent('  ').convert(payload);
+    final safeLevel = _settings.levelNameAr.replaceAll(' ', '_');
+    downloadFile(
+      content: jsonStr,
+      fileName: 'تحديث_المقررات_والدكاترة_$safeLevel.json',
+      mimeType: 'application/json',
+    );
+  }
+
+  /// دمج وتحديث بيانات المقررات وأسماء الدكاترة فقط مع الحفاظ الكامل على الطلاب والدرجات
+  static Map<String, dynamic> _mergeCoursesOnlyList(List<dynamic> rawCourses) {
+    if (_isResultLocked || !_activeRole.canEditStructure) {
+      return {
+        'success': false,
+        'message':
+            'النتيجة مشمعة حالياً أو حسابك لا يملك صلاحية تعديل هيكل المقررات.'
+      };
+    }
+
+    int updatedCount = 0;
+    int addedCount = 0;
+
+    for (final item in rawCourses) {
+      if (item is! Map) continue;
+      final incoming = CourseMetadata.fromJson(Map<String, dynamic>.from(item));
+      if (incoming.name.trim().isEmpty) continue;
+
+      int matchIdx = -1;
+      if (incoming.id.trim().isNotEmpty) {
+        matchIdx = _courses.indexWhere((c) =>
+            c.id.trim().toLowerCase() == incoming.id.trim().toLowerCase());
+      }
+      if (matchIdx == -1 && incoming.code.trim().isNotEmpty) {
+        matchIdx = _courses.indexWhere((c) =>
+            c.code.trim().toLowerCase() == incoming.code.trim().toLowerCase());
+      }
+      if (matchIdx == -1) {
+        matchIdx = _courses.indexWhere((c) =>
+            c.name.trim().toLowerCase() == incoming.name.trim().toLowerCase());
+      }
+
+      if (matchIdx != -1) {
+        final existing = _courses[matchIdx];
+        final oldName = existing.name;
+        final preservedId =
+            existing.id.trim().isNotEmpty ? existing.id : incoming.id;
+
+        final mergedCourse = CourseMetadata(
+          id: preservedId.isNotEmpty
+              ? preservedId
+              : 'crs_${DateTime.now().millisecondsSinceEpoch}_$updatedCount',
+          name: incoming.name.trim(),
+          code: incoming.code.trim().isNotEmpty
+              ? incoming.code.trim()
+              : existing.code,
+          creditHours: incoming.creditHours,
+          instructor: incoming.instructor.trim().isNotEmpty
+              ? incoming.instructor.trim()
+              : existing.instructor,
+          examDate: incoming.examDate.trim().isNotEmpty
+              ? incoming.examDate.trim()
+              : existing.examDate,
+          courseType: incoming.courseType,
+          isGeneralRequirement: incoming.isGeneralRequirement,
+          departments: incoming.departments.isNotEmpty
+              ? incoming.departments
+              : existing.departments,
+          portalPin: incoming.portalPin.trim().isNotEmpty
+              ? incoming.portalPin.trim()
+              : existing.portalPin,
+        );
+
+        _courses[matchIdx] = mergedCourse;
+        updatedCount++;
+
+        // إذا تغير اسم المقرر، ننقل درجاته وتسجيلات الطلاب تلقائياً للاسم الجديد
+        if (oldName != mergedCourse.name) {
+          if (_gradesMap.containsKey(oldName)) {
+            _gradesMap[mergedCourse.name] = _gradesMap.remove(oldName)!;
+          }
+          for (int i = 0; i < _students.length; i++) {
+            final st = _students[i];
+            if (st.enrolledCourses.contains(oldName)) {
+              final updatedCourses = st.enrolledCourses
+                  .map((c) => c == oldName ? mergedCourse.name : c)
+                  .toList();
+              _students[i] = StudentRecord(
+                id: st.id,
+                name: st.name,
+                department: st.department,
+                status: st.status,
+                levelLabel: st.levelLabel,
+                previousEarnedHours: st.previousEarnedHours,
+                previousCgpa: st.previousCgpa,
+                registeredHours: st.registeredHours,
+                enrolledCourses: updatedCourses,
+                consecutiveProbationCount: st.consecutiveProbationCount,
+              );
+            }
+          }
+        }
+      } else {
+        final newId = incoming.id.trim().isNotEmpty
+            ? incoming.id.trim()
+            : 'crs_${DateTime.now().millisecondsSinceEpoch}_$addedCount';
+        _courses.add(CourseMetadata(
+          id: newId,
+          name: incoming.name.trim(),
+          code: incoming.code.trim().isNotEmpty
+              ? incoming.code.trim()
+              : 'GEN ${(_settings.levelNumber * 100) + _courses.length + 1}',
+          creditHours: incoming.creditHours,
+          instructor: incoming.instructor.trim().isNotEmpty
+              ? incoming.instructor.trim()
+              : 'هيئة التدريس',
+          examDate: incoming.examDate,
+          courseType: incoming.courseType,
+          isGeneralRequirement: incoming.isGeneralRequirement,
+          departments: incoming.departments,
+          portalPin: incoming.portalPin,
+        ));
+        addedCount++;
+      }
+    }
+
+    invalidateSummaryCache();
+    logAudit(
+      action: '📚 تحديث المقررات والدكاترة (JSON)',
+      details:
+          'تم تحديث ($updatedCount) مقرر وإضافة ($addedCount) مقرر جديد مع الحفاظ الكامل على الطلاب والدرجات.',
+    );
+    _autoSave();
+
+    return {
+      'success': true,
+      'mode': 'courses_only',
+      'updatedCount': updatedCount,
+      'addedCount': addedCount,
+      'studentsCount': _students.length,
+      'coursesCount': _courses.length,
+      'year': _academicYear,
+      'semester': _semesterName,
+    };
+  }
+
   static Map<String, dynamic> restoreDatabaseFromJson(String jsonStr) {
     try {
       final decoded = jsonDecode(jsonStr);
+
+      // 1. دعم لصق مصفوفة مقررات مباشرة [...]
+      if (decoded is List) {
+        return _mergeCoursesOnlyList(decoded);
+      }
+
       if (decoded is! Map) {
         return {'success': false, 'message': 'صيغة ملف JSON غير صالحة.'};
       }
-      final map = Map<String, dynamic>.from(decoded);
+      var map = Map<String, dynamic>.from(decoded);
+      if (!map.containsKey('students') &&
+          !map.containsKey('courses') &&
+          map['payload'] is Map) {
+        map = Map<String, dynamic>.from(map['payload'] as Map);
+      }
+
+      // 2. دعم ملف JSON مخصص لتحديث المقررات والدكاترة فقط (بدون جدول الطلاب أو مع خيار coursesOnly)
+      if (map.containsKey('courses') &&
+          map['courses'] is List &&
+          (!map.containsKey('students') || map['coursesOnly'] == true)) {
+        return _mergeCoursesOnlyList(map['courses'] as List);
+      }
+
       if (!map.containsKey('students') || !map.containsKey('courses')) {
         return {
           'success': false,
-          'message': 'الملف لا يحتوي على جداول الطلاب والمقررات الخاصة بالكنترول.'
+          'message':
+              'الملف لا يحتوي على جداول الطلاب والمقررات الخاصة بالكنترول.'
         };
       }
 
@@ -1963,6 +2325,7 @@ class DatabaseService {
 
       return {
         'success': true,
+        'mode': 'full',
         'studentsCount': _students.length,
         'coursesCount': _courses.length,
         'year': _academicYear,

@@ -4,10 +4,11 @@ import 'package:flutter/services.dart';
 import '../models/control_models.dart';
 import '../services/database_service.dart';
 import '../services/report_service.dart';
+import '../services/supabase_service.dart';
 import '../theme/premium_theme.dart';
 import '../widgets/control_ui_widgets.dart';
 
-/// مركز التقارير والشهادات الرسمية الكامل (13 تقرير معتمد + Excel + Word + PDF)
+/// مركز التقارير والشهادات الرسمية الكامل (14 تقرير معتمد + Excel + Word + PDF)
 class ReportsCenterScreen extends StatefulWidget {
   final bool isDark;
   final List<CourseMetadata> courses;
@@ -19,6 +20,7 @@ class ReportsCenterScreen extends StatefulWidget {
   final ValueChanged<String> onCourseChanged;
   final VoidCallback onExportMasterExcel;
   final VoidCallback onOpenArchiveDialog;
+  final VoidCallback? onGradesImported;
 
   const ReportsCenterScreen({
     super.key,
@@ -32,6 +34,7 @@ class ReportsCenterScreen extends StatefulWidget {
     required this.onCourseChanged,
     required this.onExportMasterExcel,
     required this.onOpenArchiveDialog,
+    this.onGradesImported,
   });
 
   @override
@@ -45,6 +48,7 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
   int _selectedCommitteeNumber = 0;
   int _selectedStudentId = 0;
   bool _publicSheetIncludeNames = true;
+  bool _restartSequencePerCommittee = false;
 
   String get _activeAcademicYear {
     final val = _academicYearController.text.trim();
@@ -65,6 +69,169 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
     super.dispose();
   }
 
+  void _openImportFinalSheet100Dialog() {
+    final textCtrl = TextEditingController();
+    int previewCount = 0;
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setModalState) => AlertDialog(
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+          title: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: PremiumColors.goldBright.withOpacity(0.16),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Icon(Icons.upload_file_rounded,
+                    color: PremiumColors.goldBright, size: 25),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'استلام وتخزين كشف رصد الدرجات النهائي (100) — ${_activeCourse.name}',
+                  style: const TextStyle(
+                      fontWeight: FontWeight.bold, fontSize: 15),
+                ),
+              ),
+            ],
+          ),
+          content: SizedBox(
+            width: 620,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  'اختر ملف Excel الخاص بكشف رصد الدرجات النهائي (100) بعد تعبئة عمودي (أعمال السنة 40) و(التحريري 60) وحفظه، أو الصق الصفوف من Excel مباشرة:',
+                  style: TextStyle(fontSize: 12, color: Colors.grey),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: PremiumColors.csBlue,
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                        ),
+                        onPressed: () async {
+                          final content =
+                              await ReportService.pickFileContent();
+                          if (content != null && content.isNotEmpty) {
+                            textCtrl.text = content;
+                            final parsed =
+                                ReportService.parseGradesFromText(content);
+                            setModalState(() => previewCount = parsed.length);
+                          }
+                        },
+                        icon: const Icon(Icons.folder_open_rounded, size: 18),
+                        label: const Text('اختيار ملف Excel (.xls / .csv)'),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    OutlinedButton.icon(
+                      onPressed: () {
+                        final html = ReportService.buildFinalGradingSheetHtml(
+                          course: _activeCourse,
+                          enrolledStudents: _activeCourseStudents,
+                          courseGrades: DatabaseService.getGradesForCourse(
+                              _activeCourse.name),
+                          academicYear: _activeAcademicYear,
+                          semesterName: DatabaseService.semesterName,
+                          departmentFilter: widget.selectedDepartmentFilter,
+                        );
+                        ReportService.downloadDocument(
+                          content: ReportService.wrapForExcelXls(html,
+                              sheetName: 'شيت الرصد 100'),
+                          fileName:
+                              'شيت_الدرجات_النهائي_${_activeCourse.code}.xls',
+                          mimeType: 'application/vnd.ms-excel',
+                        );
+                      },
+                      icon: const Icon(Icons.download_rounded, size: 17),
+                      label: const Text('تنزيل الشيت للتعبئة'),
+                    ),
+                  ],
+                ),
+                if (previewCount > 0) ...[
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: PremiumColors.successEmerald.withOpacity(0.14),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: PremiumColors.successEmerald),
+                    ),
+                    child: Text(
+                      '✅ تم التعرف بنجاح على درجات ($previewCount) طالب وجاهزة للحفظ والربط بكافة التقارير.',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 12,
+                        color: PremiumColors.successEmerald,
+                      ),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 10),
+                TextField(
+                  controller: textCtrl,
+                  maxLines: 6,
+                  decoration: const InputDecoration(
+                    hintText: 'أو الصق صفوف الجدول من Excel هنا (Ctrl + V)...',
+                  ),
+                  onChanged: (v) {
+                    final parsed = ReportService.parseGradesFromText(v);
+                    setModalState(() => previewCount = parsed.length);
+                  },
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('إلغاء'),
+            ),
+            FilledButton.icon(
+              style: FilledButton.styleFrom(
+                  backgroundColor: PremiumColors.successEmerald),
+              onPressed: () {
+                final parsed =
+                    ReportService.parseGradesFromText(textCtrl.text);
+                if (parsed.isNotEmpty) {
+                  DatabaseService.saveBatchGrades(
+                    courseName: _activeCourse.name,
+                    newGrades: parsed,
+                  );
+                  if (SupabaseService.isConnected) {
+                    SupabaseService.pushActiveControlState();
+                  }
+                  widget.onGradesImported?.call();
+                  setState(() {});
+                  Navigator.pop(ctx);
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(
+                          '✅ تم استلام وحفظ درجات (${parsed.length}) طالب في مقرر [${_activeCourse.name}] وربطها بكافة التقارير والشهادات!'),
+                      backgroundColor: PremiumColors.successEmerald,
+                    ),
+                  );
+                }
+              },
+              icon: const Icon(Icons.save_rounded, size: 18),
+              label: const Text('حفظ الدرجات في السيستم'),
+            ),
+          ],
+        ),
+      ),
+    ).whenComplete(() => textCtrl.dispose());
+  }
+
   void _openVariableCommitteesDialog(List<StudentRecord> enrolledStudents) {
     final existingHalls = DatabaseService.settings.examHalls;
     final List<
@@ -74,6 +241,7 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
           TextEditingController capCtrl,
           TextEditingController buildingCtrl,
           String supervisorName,
+          bool restartFromOne,
         })> rows = existingHalls.isNotEmpty
         ? existingHalls
             .map((h) => (
@@ -82,6 +250,7 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
                   capCtrl: TextEditingController(text: h.capacity.toString()),
                   buildingCtrl: TextEditingController(text: h.building),
                   supervisorName: h.supervisorName,
+                  restartFromOne: h.restartSequenceFromOne,
                 ))
             .toList()
         : [
@@ -91,6 +260,7 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
               capCtrl: TextEditingController(text: '25'),
               buildingCtrl: TextEditingController(text: 'مبنى الكلية الرئيسي'),
               supervisorName: 'هيئة الإشراف والملاحظة',
+              restartFromOne: true,
             ),
           ];
 
@@ -122,10 +292,11 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
               final end = (runningCursor + cap > totalStudents)
                   ? totalStudents
                   : runningCursor + cap;
+              final count = end - runningCursor;
               previews.add((
-                count: end - runningCursor,
-                startSeq: runningCursor + 1,
-                endSeq: end,
+                count: count,
+                startSeq: r.restartFromOne ? 1 : (runningCursor + 1),
+                endSeq: r.restartFromOne ? count : end,
               ));
               runningCursor = end;
             }
@@ -259,11 +430,43 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
                               buildingCtrl: TextEditingController(
                                   text: 'مبنى الكلية الرئيسي'),
                               supervisorName: 'هيئة الإشراف والملاحظة',
+                              restartFromOne: _restartSequencePerCommittee,
                             ));
                           });
                         },
                         icon: const Icon(Icons.add_rounded, size: 17),
                         label: const Text('إضافة لجنة جديدة'),
+                      ),
+                      FilterChip(
+                        avatar: Icon(
+                          _restartSequencePerCommittee
+                              ? Icons.looks_one_rounded
+                              : Icons.format_list_numbered_rounded,
+                          size: 16,
+                        ),
+                        label: Text(
+                          _restartSequencePerCommittee
+                              ? 'ترقيم الكل: يبدأ من 1 في كل لجنة'
+                              : 'ترقيم الكل: يكمل متسلسلاً',
+                          style: const TextStyle(
+                              fontSize: 11.5, fontWeight: FontWeight.bold),
+                        ),
+                        selected: _restartSequencePerCommittee,
+                        onSelected: (v) {
+                          setModalState(() {
+                            _restartSequencePerCommittee = v;
+                            for (int i = 0; i < rows.length; i++) {
+                              rows[i] = (
+                                id: rows[i].id,
+                                nameCtrl: rows[i].nameCtrl,
+                                capCtrl: rows[i].capCtrl,
+                                buildingCtrl: rows[i].buildingCtrl,
+                                supervisorName: rows[i].supervisorName,
+                                restartFromOne: v,
+                              );
+                            }
+                          });
+                        },
                       ),
                       if (diff > 0 && rows.isNotEmpty)
                         FilledButton.tonalIcon(
@@ -426,7 +629,63 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
                                   ),
                                 ),
                               ),
-                              const SizedBox(width: 10),
+                              const SizedBox(width: 8),
+
+                              // اختيار بداية الترقيم لهذه اللجنة (يبدأ من 1 أم يكمل)
+                              InkWell(
+                                borderRadius: BorderRadius.circular(8),
+                                onTap: () {
+                                  setModalState(() {
+                                    rows[idx] = (
+                                      id: r.id,
+                                      nameCtrl: r.nameCtrl,
+                                      capCtrl: r.capCtrl,
+                                      buildingCtrl: r.buildingCtrl,
+                                      supervisorName: r.supervisorName,
+                                      restartFromOne: !r.restartFromOne,
+                                    );
+                                  });
+                                },
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 8, vertical: 6),
+                                  decoration: BoxDecoration(
+                                    color: (r.restartFromOne
+                                            ? PremiumColors.goldBright
+                                            : PremiumColors.csBlue)
+                                        .withOpacity(0.15),
+                                    borderRadius: BorderRadius.circular(8),
+                                    border: Border.all(
+                                      color: r.restartFromOne
+                                          ? PremiumColors.goldBright
+                                          : PremiumColors.csBlue,
+                                    ),
+                                  ),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        r.restartFromOne
+                                            ? 'يبدأ م من 1'
+                                            : 'يكمل المسلسل',
+                                        style: TextStyle(
+                                          fontSize: 10.5,
+                                          fontWeight: FontWeight.w900,
+                                          color: r.restartFromOne
+                                              ? PremiumColors.goldBright
+                                              : PremiumColors.csBlue,
+                                        ),
+                                      ),
+                                      const Text(
+                                        '(اضغط للتبديل)',
+                                        style: TextStyle(
+                                            fontSize: 9, color: Colors.grey),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
 
                               // المعاينة الفعلية لنطاق الطلاب
                               Container(
@@ -511,6 +770,7 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
                         capacity: cap < 1 ? 1 : cap,
                         building: r.buildingCtrl.text.trim(),
                         supervisorName: r.supervisorName,
+                        restartSequenceFromOne: r.restartFromOne,
                       ),
                     );
                   }
@@ -740,6 +1000,18 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
                   ],
                   FilterChip(
                     label: Text(
+                      _restartSequencePerCommittee
+                          ? 'مسلسل اللجان: يبدأ من 1'
+                          : 'مسلسل اللجان: متسلسل متصل',
+                      style: const TextStyle(fontSize: 11.5),
+                    ),
+                    selected: _restartSequencePerCommittee,
+                    onSelected: (v) =>
+                        setState(() => _restartSequencePerCommittee = v),
+                  ),
+                  const SizedBox(width: 10),
+                  FilterChip(
+                    label: Text(
                       _publicSheetIncludeNames
                           ? 'إعلان النتيجة: بالأسماء'
                           : 'إعلان النتيجة: أرقام الجلوس فقط',
@@ -795,6 +1067,7 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
                     departmentFilter: widget.selectedDepartmentFilter,
                     committeeIndex: validComm,
                     committees: configuredCommittees,
+                    restartSequencePerCommittee: _restartSequencePerCommittee,
                   );
                   ReportService.printDocument(html);
                 },
@@ -807,6 +1080,7 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
                     departmentFilter: widget.selectedDepartmentFilter,
                     committeeIndex: validComm,
                     committees: configuredCommittees,
+                    restartSequencePerCommittee: _restartSequencePerCommittee,
                   );
                   ReportService.downloadDocument(
                     content: html,
@@ -823,6 +1097,7 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
                     departmentFilter: widget.selectedDepartmentFilter,
                     committeeIndex: validComm,
                     committees: configuredCommittees,
+                    restartSequencePerCommittee: _restartSequencePerCommittee,
                   );
                   ReportService.downloadDocument(
                     content: ReportService.wrapForExcelXls(html,
@@ -885,54 +1160,82 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
               ),
 
               // 3. كشف رصد الدرجات النهائي (100)
-              ControlReportActionCard(
-                title: '3. كشف رصد الدرجات النهائي (100)',
-                subtitle: 'شيت الرصد النهائي شامل الرأفة ونسب النجاح.',
-                icon: Icons.workspace_premium_rounded,
-                accentColor: PremiumColors.goldBright,
-                isDark: widget.isDark,
-                onPrintPreview: () {
-                  final html = ReportService.buildFinalGradingSheetHtml(
-                    course: _activeCourse,
-                    enrolledStudents: enrolled,
-                    courseGrades: courseGrades,
-                    academicYear: _activeAcademicYear,
-                    semesterName: DatabaseService.semesterName,
-                    departmentFilter: widget.selectedDepartmentFilter,
-                  );
-                  ReportService.printDocument(html);
-                },
-                onDownloadWord: () {
-                  final html = ReportService.buildFinalGradingSheetHtml(
-                    course: _activeCourse,
-                    enrolledStudents: enrolled,
-                    courseGrades: courseGrades,
-                    academicYear: _activeAcademicYear,
-                    semesterName: DatabaseService.semesterName,
-                    departmentFilter: widget.selectedDepartmentFilter,
-                  );
-                  ReportService.downloadDocument(
-                    content: html,
-                    fileName: 'شيت_الدرجات_النهائي_${_activeCourse.code}.doc',
-                    mimeType: 'application/msword',
-                  );
-                },
-                onDownloadExcel: () {
-                  final html = ReportService.buildFinalGradingSheetHtml(
-                    course: _activeCourse,
-                    enrolledStudents: enrolled,
-                    courseGrades: courseGrades,
-                    academicYear: _activeAcademicYear,
-                    semesterName: DatabaseService.semesterName,
-                    departmentFilter: widget.selectedDepartmentFilter,
-                  );
-                  ReportService.downloadDocument(
-                    content: ReportService.wrapForExcelXls(html,
-                        sheetName: 'شيت الرصد 100'),
-                    fileName: 'شيت_الدرجات_النهائي_${_activeCourse.code}.xls',
-                    mimeType: 'application/vnd.ms-excel',
-                  );
-                },
+              Stack(
+                children: [
+                  ControlReportActionCard(
+                    title: '3. كشف رصد الدرجات النهائي (100)',
+                    subtitle: 'شيت الرصد النهائي شامل الرأفة ونسب النجاح.',
+                    icon: Icons.workspace_premium_rounded,
+                    accentColor: PremiumColors.goldBright,
+                    isDark: widget.isDark,
+                    onPrintPreview: () {
+                      final html = ReportService.buildFinalGradingSheetHtml(
+                        course: _activeCourse,
+                        enrolledStudents: enrolled,
+                        courseGrades: courseGrades,
+                        academicYear: _activeAcademicYear,
+                        semesterName: DatabaseService.semesterName,
+                        departmentFilter: widget.selectedDepartmentFilter,
+                      );
+                      ReportService.printDocument(html);
+                    },
+                    onDownloadWord: () {
+                      final html = ReportService.buildFinalGradingSheetHtml(
+                        course: _activeCourse,
+                        enrolledStudents: enrolled,
+                        courseGrades: courseGrades,
+                        academicYear: _activeAcademicYear,
+                        semesterName: DatabaseService.semesterName,
+                        departmentFilter: widget.selectedDepartmentFilter,
+                      );
+                      ReportService.downloadDocument(
+                        content: html,
+                        fileName:
+                            'شيت_الدرجات_النهائي_${_activeCourse.code}.doc',
+                        mimeType: 'application/msword',
+                      );
+                    },
+                    onDownloadExcel: () {
+                      final html = ReportService.buildFinalGradingSheetHtml(
+                        course: _activeCourse,
+                        enrolledStudents: enrolled,
+                        courseGrades: courseGrades,
+                        academicYear: _activeAcademicYear,
+                        semesterName: DatabaseService.semesterName,
+                        departmentFilter: widget.selectedDepartmentFilter,
+                      );
+                      ReportService.downloadDocument(
+                        content: ReportService.wrapForExcelXls(html,
+                            sheetName: 'شيت الرصد 100'),
+                        fileName:
+                            'شيت_الدرجات_النهائي_${_activeCourse.code}.xls',
+                        mimeType: 'application/vnd.ms-excel',
+                      );
+                    },
+                  ),
+                  Positioned(
+                    top: 10,
+                    left: 10,
+                    child: FilledButton.tonalIcon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor:
+                            PremiumColors.goldBright.withOpacity(0.18),
+                        foregroundColor: PremiumColors.goldBright,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 4),
+                        minimumSize: Size.zero,
+                      ),
+                      onPressed: (!DatabaseService.isResultLocked &&
+                              DatabaseService.activeRole.canEditGrades)
+                          ? _openImportFinalSheet100Dialog
+                          : null,
+                      icon: const Icon(Icons.upload_rounded, size: 14),
+                      label: const Text('استلام بعد الملء',
+                          style: TextStyle(
+                              fontSize: 10.5, fontWeight: FontWeight.bold)),
+                    ),
+                  ),
+                ],
               ),
 
               // 4. بطاقات أرقام الجلوس (QR Code)
@@ -1443,6 +1746,44 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
                     mimeType: 'application/vnd.ms-excel',
                   );
                 },
+              ),
+
+              // 14. شيت النتيجة النهائي الشامل (Master Result Sheet)
+              ControlReportActionCard(
+                title: '14. شيت النتيجة النهائي الشامل',
+                subtitle:
+                    'شيت النتيجة المجمع لكافة المقررات والأعمدة التفصيلية والـ GPA و CGPA.',
+                icon: Icons.table_chart_rounded,
+                accentColor: PremiumColors.academicGold,
+                isDark: widget.isDark,
+                onPrintPreview: () {
+                  final html = ReportService.buildMasterResultExcelHtml(
+                    students: widget.allStudents,
+                    courses: widget.courses,
+                    gradesMap: widget.gradesMap,
+                    academicYear: _activeAcademicYear,
+                    semesterName: DatabaseService.semesterName,
+                    department: widget.selectedDepartmentFilter,
+                  );
+                  ReportService.printDocument(html);
+                },
+                onDownloadWord: () {
+                  final html = ReportService.buildMasterResultExcelHtml(
+                    students: widget.allStudents,
+                    courses: widget.courses,
+                    gradesMap: widget.gradesMap,
+                    academicYear: _activeAcademicYear,
+                    semesterName: DatabaseService.semesterName,
+                    department: widget.selectedDepartmentFilter,
+                  );
+                  ReportService.downloadDocument(
+                    content: html,
+                    fileName:
+                        'شيت_النتيجة_النهائي_${widget.selectedDepartmentFilter}.doc',
+                    mimeType: 'application/msword',
+                  );
+                },
+                onDownloadExcel: widget.onExportMasterExcel,
               ),
             ],
           ),

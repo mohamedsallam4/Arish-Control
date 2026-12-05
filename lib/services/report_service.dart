@@ -929,6 +929,7 @@ class ReportService {
           startIndex: 0,
           endIndex: 0,
           students: const [],
+          restartSequenceFromOne: first.restartSequenceFromOne,
         ),
       ];
     }
@@ -951,6 +952,7 @@ class ReportService {
           startIndex: cursor,
           endIndex: end,
           students: students.sublist(cursor, end),
+          restartSequenceFromOne: hall.restartSequenceFromOne,
         ),
       );
       cursor = end;
@@ -974,6 +976,7 @@ class ReportService {
           startIndex: cursor,
           endIndex: end,
           students: students.sublist(cursor, end),
+          restartSequenceFromOne: activeHalls.last.restartSequenceFromOne,
         ),
       );
       cursor = end;
@@ -996,6 +999,7 @@ class ReportService {
     int committeeIndex = 0,
     String? customCommitteeName,
     List<ExamHallConfig>? committees,
+    bool restartSequencePerCommittee = false,
   }) {
     final filtered = List<StudentRecord>.from(
         departmentFilter == null || departmentFilter == 'ALL'
@@ -1088,7 +1092,10 @@ class ReportService {
 
       for (int i = 0; i < committeeStudents.length; i++) {
         final st = committeeStudents[i];
-        final overallSeq = slice.startIndex + i + 1;
+        final bool startFromOne =
+            restartSequencePerCommittee || slice.restartSequenceFromOne;
+        final overallSeq =
+            startFromOne ? (i + 1) : (slice.startIndex + i + 1);
         final rowBg = (i % 2 == 1) ? ' style="background-color:#F8FAFC;"' : '';
         sb.writeln('<tr$rowBg>');
         sb.writeln('<td class="col-seq">$overallSeq</td>');
@@ -1338,42 +1345,25 @@ class ReportService {
     sb.writeln('<tr>');
     sb.writeln('<th rowspan="2" width="5%" class="th-sec col-seq">م</th>');
     sb.writeln(
-        '<th rowspan="2" width="11%" class="th-sec col-id">رقم الجلوس</th>');
+        '<th rowspan="2" width="12%" class="th-sec col-id">رقم الجلوس</th>');
     sb.writeln(
-        '<th rowspan="2" width="30%" class="th-sec col-name">اسم الطالب</th>');
+        '<th rowspan="2" width="33%" class="th-sec col-name">اسم الطالب</th>');
     sb.writeln(
         '<th rowspan="2" width="15%" class="th-sec col-level">المستوى</th>');
-    sb.writeln('<th width="11%" class="th-dept">بيانات القسم</th>');
+    sb.writeln('<th width="12%" class="th-dept">بيانات القسم</th>');
     sb.writeln(
-        '<th colspan="2" width="20%" class="th-ctrl">بيانات الكنترول</th>');
-    sb.writeln(
-        '<th rowspan="2" width="8%" class="th-sec col-grd">التقدير</th>');
+        '<th colspan="2" width="23%" class="th-ctrl">بيانات الكنترول</th>');
     sb.writeln('</tr>');
     sb.writeln('<tr>');
-    sb.writeln('<th width="11%" class="sub-dept">أعمال السنة: 40</th>');
-    sb.writeln('<th width="10%" class="sub-ctrl">التحريري: 60</th>');
-    sb.writeln('<th width="10%" class="sub-ctrl">المجموع: 100</th>');
+    sb.writeln('<th width="12%" class="sub-dept">أعمال السنة: 40</th>');
+    sb.writeln('<th width="11%" class="sub-ctrl">التحريري: 60</th>');
+    sb.writeln('<th width="12%" class="sub-ctrl">المجموع: 100</th>');
     sb.writeln('</tr></thead><tbody>');
 
     for (int i = 0; i < filtered.length; i++) {
       final st = filtered[i];
       final g = courseGrades[st.id];
       final hasG = g != null;
-
-      String grdClass = 'grd-f';
-      if (hasG) {
-        if (g.isAbsent || g.isExemptFromGpa || g.letterGrade == 'Abs') {
-          grdClass = 'grd-abs';
-        } else if (g.letterGrade.startsWith('A')) {
-          grdClass = 'grd-a';
-        } else if (g.letterGrade.startsWith('B')) {
-          grdClass = 'grd-b';
-        } else if (g.letterGrade.startsWith('C')) {
-          grdClass = 'grd-c';
-        } else if (g.letterGrade.startsWith('D')) {
-          grdClass = 'grd-d';
-        }
-      }
 
       final graceNote = (hasG && g.hasGraceMarks)
           ? ' <span style="font-size:7.5pt; color:#B45309;">(+${g.graceMarksAdded.toStringAsFixed(0)} رأفة)</span>'
@@ -1389,9 +1379,7 @@ class ReportService {
           '<td class="col-cw">${hasG && g.hasCoursework ? g.courseworkTotal40.toStringAsFixed(0) : ""}</td>');
       sb.writeln('<td>${_formatWrittenCell(g)}</td>');
       sb.writeln(
-          '<td class="col-tot">${hasG ? g.total100.toStringAsFixed(0) : ""}$graceNote</td>');
-      sb.writeln(
-          '<td class="col-grd $grdClass">${hasG ? g.letterGrade : ""}</td>');
+          '<td class="col-tot">${hasG && (g.written60 != null || g.hasSpecialStatus) ? g.total100.toStringAsFixed(0) : ""}$graceNote</td>');
       sb.writeln('</tr>');
     }
     sb.writeln('</tbody></table>');
@@ -2280,7 +2268,7 @@ class ReportService {
         final rowContent = rowMatch.group(1) ?? '';
         final cells = cellRegex
             .allMatches(rowContent)
-            .map((m) => (m.group(1) ?? '').replaceAll(tagStripRegex, '').trim())
+            .map((m) => _cleanCellText((m.group(1) ?? '').replaceAll(tagStripRegex, '')))
             .toList();
 
         if (cells.length < 5) continue;
@@ -2288,14 +2276,15 @@ class ReportService {
         if (cells.any((c) =>
             c.contains('الجلوس') ||
             c.contains('الطالب') ||
-            c.contains('المقرر'))) {
+            c.contains('المقرر') ||
+            c.contains('أعمال السنة'))) {
           continue;
         }
 
-        int? sid = int.tryParse(cells[0]);
+        int? sid = _extractInt(cells[0]);
         int offset = 0;
         if (cells.length > 1) {
-          final maybeId = int.tryParse(cells[1]);
+          final maybeId = _extractInt(cells[1]);
           if (maybeId != null && maybeId >= 100) {
             sid = maybeId;
             offset = 1;
@@ -2303,6 +2292,25 @@ class ReportService {
         }
 
         if (sid == null || sid < 100) continue;
+
+        // دعم استلام كشف رصد الدرجات النهائي (100) سواء في صيغة القالب أو بعد التصدير الموحد من بطاقة التقرير رقم 3:
+        // [0]=م, [1]=رقم الجلوس, [2]=الاسم, [3]=المستوى, [4]=أعمال السنة (40), [5]=التحريري (60), [6]=المجموع (100)
+        if (cells.length >= 6 && cells.length <= 8 && offset == 1) {
+          final cwRaw = cells[4].replaceAll(',', '.');
+          final cwDirect = double.tryParse(cwRaw);
+          final wrToken = cells[5].replaceAll(',', '.');
+          final stToken = parseSpecialToken(wrToken);
+          final wrScore = stToken == null ? double.tryParse(wrToken) : null;
+
+          if (cwDirect != null || wrScore != null || stToken != null) {
+            parsed[sid] = GradeEntry(
+              directCoursework40: cwDirect?.clamp(0, 40).toDouble(),
+              written60: wrScore?.clamp(0, 60).toDouble(),
+              specialStatus: stToken,
+            );
+            continue;
+          }
+        }
 
         double? att;
         double? prac;
@@ -2342,6 +2350,44 @@ class ReportService {
         );
       }
 
+      if (parsed.isNotEmpty) return parsed;
+    }
+
+    if (rawText.toLowerCase().contains('<workbook') &&
+        rawText.toLowerCase().contains('<row')) {
+      final rowRegex =
+          RegExp(r'<row[^>]*>(.*?)<\/row>', dotAll: true, caseSensitive: false);
+      final cellRegex = RegExp(
+          r'<cell[^>]*>.*?<data[^>]*>(.*?)<\/data>.*?<\/cell>',
+          dotAll: true,
+          caseSensitive: false);
+      final tagStripRegex = RegExp(r'<[^>]+>');
+
+      for (final rowMatch in rowRegex.allMatches(rawText)) {
+        final rowContent = rowMatch.group(1) ?? '';
+        final cells = cellRegex
+            .allMatches(rowContent)
+            .map((m) => (m.group(1) ?? '').replaceAll(tagStripRegex, '').trim())
+            .toList();
+        if (cells.length < 5) continue;
+
+        final sid = int.tryParse(cells[1]);
+        if (sid == null || sid < 100) continue;
+
+        if (cells.length >= 6 && cells.length <= 8) {
+          final cwDirect = double.tryParse(cells[4]);
+          final wrToken = cells[5];
+          final stToken = parseSpecialToken(wrToken);
+          final wrScore = stToken == null ? double.tryParse(wrToken) : null;
+          if (cwDirect != null || wrScore != null || stToken != null) {
+            parsed[sid] = GradeEntry(
+              directCoursework40: cwDirect?.clamp(0, 40).toDouble(),
+              written60: wrScore?.clamp(0, 60).toDouble(),
+              specialStatus: stToken,
+            );
+          }
+        }
+      }
       if (parsed.isNotEmpty) return parsed;
     }
 
@@ -2433,7 +2479,8 @@ class ReportService {
         if (status == null) {
           written = double.tryParse(wrToken);
         }
-      } else if (gradeTokens.length == 2) {
+      } else if (gradeTokens.length == 2 || gradeTokens.length == 3) {
+        // دعم كشف الدرجات النهائي (أعمال سنة 40 + تحريري 60 [+ اختياري المجموع 100])
         final cw = double.tryParse(gradeTokens[0]);
         final wrToken = gradeTokens[1];
         status = parseSpecialToken(wrToken);
@@ -3528,6 +3575,7 @@ class ReportService {
   }
 
   /// 14. توليد نموذج إكسيل فارغ لاستيراد وقيد الطلاب
+  /// 14. توليد نموذج إكسيل فارغ لاستيراد وقيد الطلاب (يدعم حتى 15 مقرر مسجل)
   static String buildStudentsImportTemplateExcelHtml({
     required String academicYear,
     required String semesterName,
@@ -3583,13 +3631,13 @@ class ReportService {
         '.col-fresh { background-color: #D1FAE5; color: #065F46; font-weight: bold; }');
     sb.writeln('</style></head><body>');
 
-    final totalCols = 8 + (8 * 3);
+    final totalCols = 8 + (15 * 3);
 
     sb.writeln('<table>');
     sb.writeln(
         '<tr><th colspan="$totalCols" class="hdr-title">${_cfg.universityNameAr} - ${_cfg.facultyNameAr}</th></tr>');
     sb.writeln(
-        '<tr><th colspan="$totalCols" class="hdr-sub">نموذج قيد وتسجيل الطلاب والمقررات الدراسية الشامل (${_cfg.levelNameAr}) - $semesterName ($academicYear)</th></tr>');
+        '<tr><th colspan="$totalCols" class="hdr-sub">نموذج قيد وتسجيل الطلاب والمقررات الدراسية الشامل حتى 15 مقرر (${_cfg.levelNameAr}) - $semesterName ($academicYear)</th></tr>');
 
     sb.writeln('<tr>');
     sb.writeln('<th rowspan="2" class="th-sec" style="width:35px;">م</th>');
@@ -3605,14 +3653,14 @@ class ReportService {
         '<th rowspan="2" class="th-sec" style="width:75px;">الشعبة</th>');
     sb.writeln(
         '<th rowspan="2" class="th-reg-hours" style="width:105px;">إجمالي الساعات المسجلة</th>');
-    for (int c = 1; c <= 8; c++) {
+    for (int c = 1; c <= 15; c++) {
       sb.writeln(
           '<th colspan="3" class="th-course-hdr">المادة المسجلة ($c)</th>');
     }
     sb.writeln('</tr>');
 
     sb.writeln('<tr>');
-    for (int c = 1; c <= 8; c++) {
+    for (int c = 1; c <= 15; c++) {
       sb.writeln('<th class="sub-c-name">اسم المادة</th>');
       sb.writeln('<th class="sub-c-hrs">عدد الساعات</th>');
       sb.writeln('<th class="sub-c-type">نوع المادة</th>');
@@ -3628,7 +3676,7 @@ class ReportService {
     sb.writeln('<td class="col-cgpa">3.450</td>');
     sb.writeln('<td>$defaultDept</td>');
     sb.writeln(
-        '<td class="col-reg-hours">=SUM(J5,M5,P5,S5,V5,Y5,AB5,AE5)</td>');
+        '<td class="col-reg-hours">=SUM(J5,M5,P5,S5,V5,Y5,AB5,AE5,AH5,AK5,AN5,AQ5,AT5,AW5,AZ5)</td>');
     sb.writeln(
         '<td style="text-align:right;">Software Engineering</td><td>3</td><td>مقرر اساسي</td>');
     sb.writeln(
@@ -3637,10 +3685,9 @@ class ReportService {
         '<td style="text-align:right;">Computer Networks</td><td>3</td><td>مقرر اختياري</td>');
     sb.writeln(
         '<td style="text-align:right;">Technical Report Writing</td><td>2</td><td>متطلب عام</td>');
-    sb.writeln('<td></td><td></td><td></td>');
-    sb.writeln('<td></td><td></td><td></td>');
-    sb.writeln('<td></td><td></td><td></td>');
-    sb.writeln('<td></td><td></td><td></td>');
+    for (int emptyC = 5; emptyC <= 15; emptyC++) {
+      sb.writeln('<td></td><td></td><td></td>');
+    }
     sb.writeln('</tr>');
 
     sb.writeln('</table>');
@@ -4040,7 +4087,7 @@ class ReportService {
     sb.writeln(
         '<tr><th colspan="11" class="hdr-title">${_cfg.universityNameAr} - ${_cfg.facultyNameAr}</th></tr>');
     sb.writeln(
-        '<tr><th colspan="11" class="hdr-sub">كشف رصد درجات أعمال السنة والامتحان التحريري لمقرر: ${course.name} (${course.code})</th></tr>');
+        '<tr><th colspan="11" class="hdr-sub">كشف رصد درجات أعمال السنة والامتحان التحريري لمقرر: ${course.name} (${course.code}) — $semesterName ($academicYear)</th></tr>');
 
     sb.writeln('<tr>');
     sb.writeln('<th colspan="4" class="th-main">بيانات الطالب الأكاديمية</th>');
@@ -4092,6 +4139,105 @@ class ReportService {
     sb.writeln(
         '<td style="border:1.5pt solid #0D9488; border-radius:8px; padding:10px; background:#F0FDFA; text-align:center;">'
         '<span style="font-size:9pt; color:#0F766E; font-weight:bold;">القائم بالتدريس / أستاذ المقرر</span><br><br>'
+        '<span style="font-size:11.5pt; font-weight:bold; color:#0F766E;">${course.instructor}</span><br><br>'
+        'التوقيع: ....................................</td>');
+    sb.writeln(
+        '<td style="border:1.5pt solid #CBD5E1; border-radius:8px; padding:10px; background:#F8FAFC; text-align:center;">'
+        '<span style="font-size:9pt; color:#64748B; font-weight:bold;">رئيس لجنة الكنترول</span><br><br>'
+        '<span style="font-size:11pt; font-weight:bold; color:#0F172A;">${_cfg.controlHeadName}</span><br><br>'
+        'التوقيع: ....................................</td>');
+    sb.writeln('</tr></table>');
+
+    sb.writeln('</body></html>');
+    return sb.toString();
+  }
+
+  /// توليد كشف الرصد النهائي الفارغ (100 درجة: أعمال سنة 40 مباشرة + تحريري 60 = 100) بدون عمود التقدير
+  static String buildFinalGradingBlankTemplateExcelHtml({
+    required CourseMetadata course,
+    required List<StudentRecord> students,
+    required String academicYear,
+    required String semesterName,
+  }) {
+    final sb = StringBuffer();
+    sb.writeln('<html xmlns:o="urn:schemas-microsoft-com:office:office" '
+        'xmlns:x="urn:schemas-microsoft-com:office:excel" '
+        'xmlns="http://www.w3.org/TR/REC-html40" dir="rtl">');
+    sb.writeln(
+        '<head><meta http-equiv="Content-Type" content="text/html; charset=utf-8">');
+    sb.writeln(
+        '<!--[if gte mso 9]><xml><x:ExcelWorkbook><x:ExcelWorksheets><x:ExcelWorksheet>'
+        '<x:Name>كشف الرصد النهائي 100</x:Name>'
+        '<x:WorksheetOptions><x:DisplayRightToLeft/><x:Selected/></x:WorksheetOptions>'
+        '</x:ExcelWorksheet></x:ExcelWorksheets></x:ExcelWorkbook></xml><![endif]-->');
+
+    sb.writeln('<style>');
+    sb.writeln(
+        'body { font-family: "Segoe UI", Tahoma, Arial, sans-serif; direction: rtl; }');
+    sb.writeln(
+        'table { border-collapse: collapse; table-layout: fixed; width: 100%; }');
+    sb.writeln(
+        'th, td { border: 0.5pt solid #94A3B8; text-align: center; vertical-align: middle; font-size: 10pt; padding: 6px 4px; }');
+    sb.writeln(
+        '.hdr-title { background-color: #1E3A8A; color: #FFFFFF; font-size: 15pt; font-weight: bold; height: 38px; }');
+    sb.writeln(
+        '.hdr-sub { background-color: #0F172A; color: #F59E0B; font-size: 11pt; font-weight: bold; height: 28px; }');
+    sb.writeln(
+        '.th-main { background-color: #1E3A8A; color: #FFFFFF; font-weight: bold; font-size: 10pt; }');
+    sb.writeln(
+        '.th-cw { background-color: #0369A1; color: #FFFFFF; font-weight: bold; font-size: 10pt; }');
+    sb.writeln(
+        '.th-wr { background-color: #B45309; color: #FFFFFF; font-weight: bold; font-size: 10pt; }');
+    sb.writeln(
+        '.col-id { font-weight: bold; color: #1E3A8A; font-size: 10.5pt; mso-number-format: "0"; }');
+    sb.writeln(
+        '.col-name { text-align: right; padding-right: 8px; font-weight: bold; mso-number-format: "\\@"; }');
+    sb.writeln(
+        '.col-cw { background-color: #F0F9FF; font-weight: bold; }');
+    sb.writeln(
+        '.col-tot { background-color: #FEF9C3; color: #854D0E; font-weight: bold; }');
+    sb.writeln('</style></head><body>');
+
+    sb.writeln('<table><thead>');
+    sb.writeln(
+        '<tr><th colspan="7" class="hdr-title">${_cfg.universityNameAr} - ${_cfg.facultyNameAr}</th></tr>');
+    sb.writeln(
+        '<tr><th colspan="7" class="hdr-sub">كشف رصد الدرجات النهائي (100 درجة) لمقرر: ${course.name} (${course.code}) — $semesterName ($academicYear)</th></tr>');
+
+    sb.writeln('<tr>');
+    sb.writeln('<th class="th-main" style="width:5%;">م</th>');
+    sb.writeln('<th class="th-main" style="width:12%;">رقم الجلوس</th>');
+    sb.writeln('<th class="th-main" style="width:33%;">اسم الطالب</th>');
+    sb.writeln('<th class="th-main" style="width:15%;">المستوى</th>');
+    sb.writeln('<th class="th-cw" style="width:12%;">أعمال السنة: 40</th>');
+    sb.writeln('<th class="th-wr" style="width:11%;">التحريري: 60</th>');
+    sb.writeln('<th class="col-tot" style="width:12%;">المجموع: 100</th>');
+    sb.writeln('</tr></thead><tbody>');
+
+    for (int i = 0; i < students.length; i++) {
+      final st = students[i];
+      final rowBg = (i % 2 == 1) ? 'style="background-color: #F8FAFC;"' : '';
+      final excelRow = i + 4;
+
+      sb.writeln('<tr $rowBg>');
+      sb.writeln('<td>${i + 1}</td>');
+      sb.writeln('<td class="col-id">${st.id}</td>');
+      sb.writeln('<td class="col-name">${st.name}</td>');
+      sb.writeln('<td>${st.levelLabel}</td>');
+      sb.writeln('<td class="col-cw"></td>');
+      sb.writeln('<td></td>');
+      sb.writeln('<td class="col-tot">=SUM(E$excelRow,F$excelRow)</td>');
+      sb.writeln('</tr>');
+    }
+
+    sb.writeln('</tbody></table>');
+
+    sb.writeln('<br><br>');
+    sb.writeln(
+        '<table style="width:100%; border:none; border-collapse:separate; border-spacing:15px;"><tr>');
+    sb.writeln(
+        '<td style="border:1.5pt solid #0D9488; border-radius:8px; padding:10px; background:#F0FDFA; text-align:center;">'
+        '<span style="font-size:9pt; color:#0F766E; font-weight:bold;">أستاذ المادة</span><br><br>'
         '<span style="font-size:11.5pt; font-weight:bold; color:#0F766E;">${course.instructor}</span><br><br>'
         'التوقيع: ....................................</td>');
     sb.writeln(
@@ -5556,6 +5702,7 @@ class CommitteeDistributionSlice {
   final int startIndex;
   final int endIndex;
   final List<StudentRecord> students;
+  final bool restartSequenceFromOne;
 
   CommitteeDistributionSlice({
     required this.committeeNumber,
@@ -5565,6 +5712,7 @@ class CommitteeDistributionSlice {
     required this.startIndex,
     required this.endIndex,
     required this.students,
+    this.restartSequenceFromOne = false,
   });
 }
 

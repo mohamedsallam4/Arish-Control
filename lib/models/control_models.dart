@@ -106,13 +106,15 @@ class StudentRecord {
 
   /// الحد الأقصى للساعات المسموح بتسجيلها وفق لائحة الساعات المعتمدة
   int get maxAllowedHours {
-    if (previousEarnedHours > 0 && previousCgpa < 2.0) {
-      return 14; // عبء مخفّض للطلاب الواقعين تحت الإنذار الأكاديمي
+    final rules = GradeEntry.activeRules;
+    if (previousEarnedHours > 0 &&
+        previousCgpa < rules.probationCgpaThreshold) {
+      return rules.maxHoursProbation;
     }
-    if (previousEarnedHours > 0 && previousCgpa >= 3.0) {
-      return 21; // الحد الأقصى للمتفوقين
+    if (previousEarnedHours > 0 && previousCgpa >= rules.honorCgpaThreshold) {
+      return rules.maxHoursHonor;
     }
-    return 18; // العبء الدراسي القياسي
+    return rules.maxHoursRegular;
   }
 
   Map<String, dynamic> toJson() => {
@@ -149,6 +151,13 @@ class StudentRecord {
 
 /// 3. نموذج رصد درجات الطالب في المقرر (40 أعمال سنة + 60 تحريري + حالات اللائحة + الرأفة)
 class GradeEntry {
+  static InstitutionSettings activeRules =
+      InstitutionSettings.defaultSettings();
+
+  static void configureAcademicRules(InstitutionSettings settings) {
+    activeRules = settings;
+  }
+
   int? secretNumber;
   double? attendance5;
   double? practical10;
@@ -157,17 +166,9 @@ class GradeEntry {
   double? directCoursework40;
   double? written60;
 
-  /// الحالات الاستثنائية للائحة الساعات المعتمدة:
-  /// null = رصد عادي | 'غ' = غياب | 'IC' = غير مكتمل بعذر | 'W' = منسحب رسمياً | 'م.غ' = محضر غش
   String? specialStatus;
-
-  /// درجات الرأفة المضافة بقرار لجنة الكنترول
   double graceMarksAdded;
-
-  /// هل استُخدمت درجات الرأفة لجبر عتبة التحريري (30% = 18/60)؟
   bool writtenGraceApplied;
-
-  /// الطابع الزمني لآخر تعديل (بالملي ثانية) لمنع تعارض المزامنة السحابية بين الأجهزة
   int updatedAtMs;
 
   GradeEntry({
@@ -189,7 +190,6 @@ class GradeEntry {
   bool get isWithdrawn => specialStatus == 'W';
   bool get isCheating => specialStatus == 'م.غ';
 
-  /// الحالات التي تُستبعد مؤقتاً أو رسمياً من مقام حساب المعدل (IC و W)
   bool get isExemptFromGpa => isIncomplete || isWithdrawn;
 
   bool get hasSpecialStatus =>
@@ -235,15 +235,17 @@ class GradeEntry {
         .toDouble();
   }
 
-  /// شرط النجاح في التحريري: 30% من 60 درجة = 18 درجة
   bool get passedWrittenThreshold {
     if (hasSpecialStatus || written60 == null) return false;
-    return effectiveWritten60 >= 18.0;
+    return effectiveWritten60 >= activeRules.writtenPassThreshold;
   }
 
   int earnedHours(int creditHours) {
     if (hasSpecialStatus || written60 == null) return 0;
-    return (total100 >= 60.0 && passedWrittenThreshold) ? creditHours : 0;
+    return (total100 >= activeRules.minCoursePassTotal &&
+            passedWrittenThreshold)
+        ? creditHours
+        : 0;
   }
 
   double courseWeight(int creditHours) => gradePoints * creditHours;
@@ -257,47 +259,29 @@ class GradeEntry {
     if (!passedWrittenThreshold) return 'F';
 
     final t = total100;
-    if (t >= 97) return 'A+';
-    if (t >= 93) return 'A';
-    if (t >= 89) return 'A-';
-    if (t >= 84) return 'B+';
-    if (t >= 80) return 'B';
-    if (t >= 76) return 'B-';
-    if (t >= 73) return 'C+';
-    if (t >= 70) return 'C';
-    if (t >= 67) return 'C-';
-    if (t >= 64) return 'D+';
-    if (t >= 60) return 'D';
+    if (t < activeRules.minCoursePassTotal) return 'F';
+    final scale = List<GradeScaleBand>.from(activeRules.gradingScale)
+      ..sort((a, b) => b.minScore.compareTo(a.minScore));
+    for (final band in scale) {
+      if (t >= band.minScore) return band.letter;
+    }
     return 'F';
   }
 
   double get gradePoints {
-    switch (letterGrade) {
-      case 'A+':
-        return 4.0;
-      case 'A':
-        return 4.0;
-      case 'A-':
-        return 3.7;
-      case 'B+':
-        return 3.3;
-      case 'B':
-        return 3.0;
-      case 'B-':
-        return 2.7;
-      case 'C+':
-        return 2.3;
-      case 'C':
-        return 2.0;
-      case 'C-':
-        return 1.7;
-      case 'D+':
-        return 1.3;
-      case 'D':
-        return 1.0;
-      default:
-        return 0.0;
+    final lg = letterGrade;
+    if (lg == 'F' ||
+        lg == 'Abs' ||
+        lg == 'IC' ||
+        lg == 'W' ||
+        lg == '-' ||
+        lg == 'F (غش)') {
+      return 0.0;
     }
+    for (final band in activeRules.gradingScale) {
+      if (band.letter == lg) return band.points;
+    }
+    return 0.0;
   }
 
   Map<String, dynamic> toJson() => {
@@ -520,13 +504,14 @@ class GradeAppealEntry {
       );
 }
 
-/// 4-د. نموذج القاعات والمدرجات الامتحانية
+/// 4-د. نموذج القاعات والمدرجات الامتحانية مع خيار بداية المسلسل من 1 لكل لجنة
 class ExamHallConfig {
   String id;
   String name;
   int capacity;
   String building;
   String supervisorName;
+  bool restartSequenceFromOne;
 
   ExamHallConfig({
     required this.id,
@@ -534,6 +519,7 @@ class ExamHallConfig {
     this.capacity = 30,
     this.building = 'مبنى الكلية الرئيسي',
     this.supervisorName = 'هيئة الإشراف والملاحظة',
+    this.restartSequenceFromOne = false,
   });
 
   Map<String, dynamic> toJson() => {
@@ -542,6 +528,7 @@ class ExamHallConfig {
         'capacity': capacity,
         'building': building,
         'supervisorName': supervisorName,
+        'restartSequenceFromOne': restartSequenceFromOne,
       };
 
   factory ExamHallConfig.fromJson(Map<String, dynamic> json) => ExamHallConfig(
@@ -551,6 +538,7 @@ class ExamHallConfig {
         building: json['building']?.toString() ?? 'مبنى الكلية الرئيسي',
         supervisorName:
             json['supervisorName']?.toString() ?? 'هيئة الإشراف والملاحظة',
+        restartSequenceFromOne: json['restartSequenceFromOne'] == true,
       );
 }
 
@@ -580,7 +568,46 @@ class DepartmentConfig {
       );
 }
 
-/// 6. إعدادات هوية الجامعة والكلية والهيكل الأكاديمي والتشعيب والتوقيعات والتخرج
+/// 5-ب. نموذج شريحة التقدير والنقاط (قابل للتخصيص من إعدادات المؤسسة)
+class GradeScaleBand {
+  String letter;
+  double minScore;
+  double points;
+
+  GradeScaleBand({
+    required this.letter,
+    required this.minScore,
+    required this.points,
+  });
+
+  static List<GradeScaleBand> defaultScale() => [
+        GradeScaleBand(letter: 'A+', minScore: 97, points: 4.0),
+        GradeScaleBand(letter: 'A', minScore: 93, points: 4.0),
+        GradeScaleBand(letter: 'A-', minScore: 89, points: 3.7),
+        GradeScaleBand(letter: 'B+', minScore: 84, points: 3.3),
+        GradeScaleBand(letter: 'B', minScore: 80, points: 3.0),
+        GradeScaleBand(letter: 'B-', minScore: 76, points: 2.7),
+        GradeScaleBand(letter: 'C+', minScore: 73, points: 2.3),
+        GradeScaleBand(letter: 'C', minScore: 70, points: 2.0),
+        GradeScaleBand(letter: 'C-', minScore: 67, points: 1.7),
+        GradeScaleBand(letter: 'D+', minScore: 64, points: 1.3),
+        GradeScaleBand(letter: 'D', minScore: 60, points: 1.0),
+      ];
+
+  Map<String, dynamic> toJson() => {
+        'letter': letter,
+        'minScore': minScore,
+        'points': points,
+      };
+
+  factory GradeScaleBand.fromJson(Map<String, dynamic> json) => GradeScaleBand(
+        letter: json['letter']?.toString() ?? 'D',
+        minScore: (json['minScore'] as num?)?.toDouble() ?? 60.0,
+        points: (json['points'] as num?)?.toDouble() ?? 1.0,
+      );
+}
+
+/// 6. إعدادات هوية الجامعة والكلية والهيكل الأكاديمي والتشعيب والتوقيعات والتخرج وقواعد الساعات
 class InstitutionSettings {
   String universityNameAr;
   String universityNameEn;
@@ -595,6 +622,16 @@ class InstitutionSettings {
   int specializationStartLevel;
   int requiredGraduationHours;
   double minGraduationCgpa;
+
+  double writtenPassThreshold;
+  double minCoursePassTotal;
+  double probationCgpaThreshold;
+  double honorCgpaThreshold;
+  int maxHoursProbation;
+  int maxHoursRegular;
+  int maxHoursHonor;
+  List<GradeScaleBand> gradingScale;
+
   List<DepartmentConfig> departments;
   List<ExamHallConfig> examHalls;
 
@@ -618,6 +655,14 @@ class InstitutionSettings {
     this.specializationStartLevel = 3,
     this.requiredGraduationHours = 144,
     this.minGraduationCgpa = 2.0,
+    this.writtenPassThreshold = 18.0,
+    this.minCoursePassTotal = 60.0,
+    this.probationCgpaThreshold = 2.0,
+    this.honorCgpaThreshold = 3.0,
+    this.maxHoursProbation = 14,
+    this.maxHoursRegular = 18,
+    this.maxHoursHonor = 21,
+    List<GradeScaleBand>? gradingScale,
     required this.departments,
     List<ExamHallConfig>? examHalls,
     required this.presidentName,
@@ -626,7 +671,8 @@ class InstitutionSettings {
     required this.controlHeadName,
     required this.controlMember1Name,
     required this.controlMember2Name,
-  }) : examHalls = examHalls ??
+  })  : gradingScale = gradingScale ?? GradeScaleBand.defaultScale(),
+        examHalls = examHalls ??
             [
               ExamHallConfig(
                 id: 'hall_1',
@@ -716,6 +762,14 @@ class InstitutionSettings {
         'specializationStartLevel': specializationStartLevel,
         'requiredGraduationHours': requiredGraduationHours,
         'minGraduationCgpa': minGraduationCgpa,
+        'writtenPassThreshold': writtenPassThreshold,
+        'minCoursePassTotal': minCoursePassTotal,
+        'probationCgpaThreshold': probationCgpaThreshold,
+        'honorCgpaThreshold': honorCgpaThreshold,
+        'maxHoursProbation': maxHoursProbation,
+        'maxHoursRegular': maxHoursRegular,
+        'maxHoursHonor': maxHoursHonor,
+        'gradingScale': gradingScale.map((g) => g.toJson()).toList(),
         'departments': departments.map((d) => d.toJson()).toList(),
         'examHalls': examHalls.map((h) => h.toJson()).toList(),
         'presidentName': presidentName,
@@ -745,6 +799,11 @@ class InstitutionSettings {
             ExamHallConfig.fromJson(Map<String, dynamic>.from(e as Map)))
         .toList();
 
+    final parsedScale = (json['gradingScale'] as List?)
+        ?.map((e) =>
+            GradeScaleBand.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList();
+
     return InstitutionSettings(
       universityNameAr: json['universityNameAr']?.toString() ?? 'جامعة العريش',
       universityNameEn:
@@ -764,6 +823,20 @@ class InstitutionSettings {
           (json['requiredGraduationHours'] as num?)?.toInt() ?? 144,
       minGraduationCgpa:
           (json['minGraduationCgpa'] as num?)?.toDouble() ?? 2.0,
+      writtenPassThreshold:
+          (json['writtenPassThreshold'] as num?)?.toDouble() ?? 18.0,
+      minCoursePassTotal:
+          (json['minCoursePassTotal'] as num?)?.toDouble() ?? 60.0,
+      probationCgpaThreshold:
+          (json['probationCgpaThreshold'] as num?)?.toDouble() ?? 2.0,
+      honorCgpaThreshold:
+          (json['honorCgpaThreshold'] as num?)?.toDouble() ?? 3.0,
+      maxHoursProbation: (json['maxHoursProbation'] as num?)?.toInt() ?? 14,
+      maxHoursRegular: (json['maxHoursRegular'] as num?)?.toInt() ?? 18,
+      maxHoursHonor: (json['maxHoursHonor'] as num?)?.toInt() ?? 21,
+      gradingScale: (parsedScale != null && parsedScale.isNotEmpty)
+          ? parsedScale
+          : GradeScaleBand.defaultScale(),
       departments: parsedDepts,
       examHalls: parsedHalls,
       presidentName:

@@ -204,7 +204,7 @@ class _ControlMainShellState extends State<ControlMainShell> {
     if (GoogleDriveService.autoSyncEnabled && GoogleDriveService.isSignedIn) {
       final jsonStr =
           DatabaseService.getBackupJsonString(_academicYear, _semesterName);
-      GoogleDriveService.uploadBackupToDrive(
+      GoogleDriveService.scheduleAutoUploadToDrive(
         academicYear: _academicYear,
         semesterName: _semesterName,
         jsonContent: jsonStr,
@@ -950,26 +950,23 @@ class _ControlMainShellState extends State<ControlMainShell> {
                         ),
                         label: Text(
                           DatabaseService.isResultLocked
-                              ? 'فك التشميع'
-                              : 'فحص وتشميع النتيجة',
+                              ? 'فك تشميع النتيجة'
+                              : 'تشميع النتيجة',
                           style: const TextStyle(
                               fontSize: 11.5, fontWeight: FontWeight.bold),
                         ),
                       ),
                       const SizedBox(width: 8),
 
-                      // 10. سجل التدقيق والرقابة الأمني
+                      // 10. سجل التدقيق والرقابة
                       OutlinedButton.icon(
                         onPressed: () => showAuditTrailDialog(
                           context: context,
                           isDark: widget.isDark,
                         ),
-                        icon: const Icon(Icons.security_update_good_rounded,
-                            size: 16),
-                        label: Text(
-                          'سجل الرقابة (${DatabaseService.getAuditLogs().length})',
-                          style: const TextStyle(fontSize: 11.5),
-                        ),
+                        icon: const Icon(Icons.history_edu_rounded, size: 16),
+                        label: const Text('سجل الرقابة',
+                            style: TextStyle(fontSize: 11.5)),
                       ),
                       const SizedBox(width: 8),
 
@@ -980,6 +977,31 @@ class _ControlMainShellState extends State<ControlMainShell> {
                         icon: const Icon(Icons.download_rounded, size: 16),
                         label: const Text('تصدير JSON',
                             style: TextStyle(fontSize: 11.5)),
+                      ),
+                      const SizedBox(width: 8),
+
+                      // 11-ب. نسخة Google Drive السحابية (رفع تلقائي مباشر)
+                      OutlinedButton.icon(
+                        onPressed: () => showGoogleDriveSyncDialog(
+                          context: context,
+                          isDark: widget.isDark,
+                          onStatusChanged: () => setState(() {}),
+                        ),
+                        icon: Icon(
+                          GoogleDriveService.isConnected
+                              ? Icons.cloud_done_rounded
+                              : Icons.add_to_drive_rounded,
+                          size: 16,
+                          color: GoogleDriveService.isConnected
+                              ? PremiumColors.successEmerald
+                              : null,
+                        ),
+                        label: Text(
+                          GoogleDriveService.isConnected
+                              ? 'Google Drive (مباشر)'
+                              : 'Google Drive',
+                          style: const TextStyle(fontSize: 11.5),
+                        ),
                       ),
                       const SizedBox(width: 8),
 
@@ -1075,6 +1097,10 @@ class _ControlMainShellState extends State<ControlMainShell> {
             isDark: widget.isDark,
             onArchiveCreated: () => setState(() {}),
           ),
+          onGradesImported: () {
+            setState(() => _refreshDataFromDatabase());
+            _triggerAutoSyncIfEnabled();
+          },
         );
       case 4:
         return InstitutionSettingsScreen(
@@ -1597,28 +1623,64 @@ class _ControlMainShellState extends State<ControlMainShell> {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text('الرصد الآلي لدرجات: ${_activeCourse.name}'),
+        title: Text('الرصد الآلي واستلام كشف الدرجات: ${_activeCourse.name}'),
         content: SizedBox(
-          width: 580,
+          width: 620,
           child: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              FilledButton.icon(
-                onPressed: () async {
-                  final content = await ReportService.pickFileContent();
-                  if (content != null && content.isNotEmpty) {
-                    textController.text = content;
-                  }
-                },
-                icon: const Icon(Icons.file_open_rounded),
-                label: const Text('اختيار ملف Excel (.xls)'),
+              const Text(
+                'يمكنك تنزيل كشف الرصد النهائي (100 درجة: أعمال سنة 40 مباشرة + تحريري 60) أو شيت أعمال السنة التفصيلي، ثم ملؤه في Excel ورفعه هنا ليرتبط تلقائياً بكافة التقارير.',
+                style: TextStyle(fontSize: 12, color: Colors.grey),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () {
+                        final html = ReportService
+                            .buildFinalGradingBlankTemplateExcelHtml(
+                          course: _activeCourse,
+                          students: _activeCourseStudents,
+                          academicYear: _academicYear,
+                          semesterName: _semesterName,
+                        );
+                        ReportService.downloadDocument(
+                          content: html,
+                          fileName:
+                              'كشف_الرصد_النهائي_100_${_activeCourse.code}.xls',
+                          mimeType: 'application/vnd.ms-excel',
+                        );
+                      },
+                      icon: const Icon(Icons.download_rounded, size: 16),
+                      label: const Text('تنزيل كشف الرصد النهائي (100)',
+                          style: TextStyle(fontSize: 11.5)),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: () async {
+                        final content = await ReportService.pickFileContent();
+                        if (content != null && content.isNotEmpty) {
+                          textController.text = content;
+                        }
+                      },
+                      icon: const Icon(Icons.file_open_rounded, size: 16),
+                      label: const Text('استلام ورفع ملف Excel (.xls)',
+                          style: TextStyle(fontSize: 11.5)),
+                    ),
+                  ),
+                ],
               ),
               const SizedBox(height: 10),
               TextField(
                 controller: textController,
                 maxLines: 6,
                 decoration: const InputDecoration(
-                    hintText: 'أو الصق بيانات الإكسيل هنا...'),
+                    hintText: 'أو الصق بيانات الإكسيل هنا مباشرة (Ctrl + V)...'),
               ),
             ],
           ),
@@ -1635,10 +1697,17 @@ class _ControlMainShellState extends State<ControlMainShell> {
                     courseName: _activeCourse.name, newGrades: parsed);
                 setState(() => _refreshDataFromDatabase());
                 _triggerAutoSyncIfEnabled();
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                        '✅ تم استلام وحفظ درجات (${parsed.length}) طالب في مقرر [${_activeCourse.name}] وربطها بكافة التقارير!'),
+                    backgroundColor: PremiumColors.successEmerald,
+                  ),
+                );
               }
               Navigator.pop(ctx);
             },
-            child: const Text('حفظ الرصد'),
+            child: const Text('حفظ الرصد وربط التقارير'),
           ),
         ],
       ),

@@ -31,26 +31,31 @@ class GoogleDriveService {
   static const String _kAutoSyncKey = 'arish_control_drive_auto_sync';
   static const String _kFolderNameKey = 'arish_control_drive_folder_name';
   static const String _kClientIdKey = 'arish_control_drive_client_id';
+  static const String _kClientSecretKey = 'arish_control_drive_client_secret';
   static const String _kUserEmailKey = 'arish_control_drive_user_email';
   static const String _kUserNameKey = 'arish_control_drive_user_name';
   static const String _kUserPhotoKey = 'arish_control_drive_user_photo';
   static const String _kAccessTokenKey = 'arish_control_drive_access_token';
+  static const String _kRefreshTokenKey = 'arish_control_drive_refresh_token';
   static const String _kLastSyncKey = 'arish_control_drive_last_sync';
 
   static String? _accessToken;
+  static String? _refreshToken;
   static String? _userEmail;
   static String? _userName;
   static String? _userPhotoUrl;
   static bool _autoSyncEnabled = false;
   static String _targetFolderName = 'كنترول_حاسبات_العريش_الفرقة_الثالثة';
   static String _clientId = '';
+  static String _clientSecret = '';
   static String? _lastSyncTimestamp;
   static String? _lastError;
+  static Timer? _autoUploadDebounceTimer;
 
-  /// فتح مجلد Google Drive في تبويب جديد لسحب وإفلات النسخة الاحتياطية مباشرة
+  /// فتح مجلد Google Drive مباشرة في المتصفح
   static void openGoogleDriveInBrowser({String? searchFolder}) {
     try {
-      final target = searchFolder ?? _targetFolderName;
+      final target = (searchFolder ?? _targetFolderName).trim();
       final uri = target.isNotEmpty
           ? 'https://drive.google.com/drive/search?q=${Uri.encodeComponent(target)}'
           : 'https://drive.google.com/drive/my-drive';
@@ -65,20 +70,21 @@ class GoogleDriveService {
     try {
       final prefs = await SharedPreferences.getInstance();
       _autoSyncEnabled = prefs.getBool(_kAutoSyncKey) ?? false;
-      _targetFolderName = prefs.getString(_kFolderNameKey) ?? 'كنترول_حاسبات_العريش_الفرقة_الثالثة';
+      _targetFolderName = prefs.getString(_kFolderNameKey) ??
+          'كنترول_حاسبات_العريش_الفرقة_الثالثة';
       _clientId = prefs.getString(_kClientIdKey) ?? '';
+      _clientSecret = prefs.getString(_kClientSecretKey) ?? '';
       _userEmail = prefs.getString(_kUserEmailKey);
       _userName = prefs.getString(_kUserNameKey);
       _userPhotoUrl = prefs.getString(_kUserPhotoKey);
       _accessToken = prefs.getString(_kAccessTokenKey);
+      _refreshToken = prefs.getString(_kRefreshTokenKey);
       _lastSyncTimestamp = prefs.getString(_kLastSyncKey);
 
-      // فحص هل الـ Client ID موجود في وسم meta داخل الصفحة
       if (_clientId.isEmpty) {
         _clientId = readMetaClientId();
       }
 
-      // حقن كود المساعد إذا لم يكن موجوداً في الصفحة
       ensureWebHelperInjected();
     } catch (e) {
       debugPrint('Google Drive Service init note: $e');
@@ -86,7 +92,10 @@ class GoogleDriveService {
   }
 
   // ==================== Getters المتوافقة مع كافة الشاشات ====================
-  static bool get isConnected => _accessToken != null && _accessToken!.isNotEmpty && _userEmail != null;
+  static bool get isConnected =>
+      ((_accessToken != null && _accessToken!.isNotEmpty) ||
+          (_refreshToken != null && _refreshToken!.isNotEmpty)) &&
+      _userEmail != null;
   static bool get isSignedIn => isConnected;
   static String get userEmail => _userEmail ?? 'غير متصل';
   static String get connectedEmail => userEmail;
@@ -98,48 +107,64 @@ class GoogleDriveService {
   static String get targetFolderName => _targetFolderName;
   static set targetFolderName(String v) => setFolderName(v);
   static String get clientId => _clientId;
+  static String get clientSecret => _clientSecret;
   static String? get lastSyncTimestamp => _lastSyncTimestamp;
   static String? get lastError => _lastError;
 
-  /// حفظ وتحديث معرف العميل (Google Client ID)
-  static Future<void> setClientId(String id) async {
-    _clientId = id.trim();
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_kClientIdKey, _clientId);
-  }
-
-  /// تفعيل أو تعطيل المزامنة التلقائية
+  /// تفعيل أو إيقاف الرفع التلقائي في الخلفية
   static Future<void> setAutoSync(bool enabled) async {
     _autoSyncEnabled = enabled;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_kAutoSyncKey, enabled);
   }
 
-  /// تعديل وتخصيص اسم المجلد السحابي
+  /// حفظ اسم المجلد المستهدف داخل Google Drive
   static Future<void> setFolderName(String name) async {
-    if (name.trim().isEmpty) return;
-    _targetFolderName = name.trim();
+    final clean = name.trim();
+    if (clean.isEmpty) return;
+    _targetFolderName = clean;
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_kFolderNameKey, _targetFolderName);
+    await prefs.setString(_kFolderNameKey, clean);
   }
 
-  /// تسجيل دخول حقيقي يفتح نافذة Google الرسمية ويحصل على Access Token
-  static Future<bool> signIn({String? customClientId}) async {
+  /// حفظ وتحديث معرف العميل (Google Client ID) والـ Client Secret الاختياري
+  static Future<void> setClientId(String id, {String? secret}) async {
+    _clientId = id.trim();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_kClientIdKey, _clientId);
+    if (secret != null) {
+      _clientSecret = secret.trim();
+      await prefs.setString(_kClientSecretKey, _clientSecret);
+    }
+  }
+
+  /// تسجيل دخول حقيقي يفتح نافذة Google الرسمية ويحصل على Access Token و Refresh Token
+  static Future<bool> signIn({
+    String? customClientId,
+    String? customClientSecret,
+  }) async {
     _lastError = null;
     final activeId = (customClientId != null && customClientId.trim().isNotEmpty)
         ? customClientId.trim()
         : _clientId.trim();
+    final activeSecret = customClientSecret != null
+        ? customClientSecret.trim()
+        : _clientSecret.trim();
 
     if (activeId.isEmpty || activeId.contains('ضع_هنا')) {
-      _lastError = 'يرجى إدخال معرف العميل (Client ID) من Google Cloud Console أولاً.';
+      _lastError =
+          'يرجى إدخال معرف العميل (Client ID) من Google Cloud Console أولاً.';
       return false;
     }
 
-    if (activeId != _clientId) {
-      await setClientId(activeId);
+    if (activeId != _clientId || activeSecret != _clientSecret) {
+      await setClientId(activeId, secret: activeSecret);
     }
 
-    final result = await requestWebAccessToken(activeId);
+    final result = await requestGoogleOAuthSession(
+      activeId,
+      clientSecret: activeSecret,
+    );
     final token = result.token;
     if (token == null || token.isEmpty) {
       _lastError = result.error;
@@ -147,13 +172,21 @@ class GoogleDriveService {
     }
 
     _accessToken = token;
+    if (result.refreshToken != null && result.refreshToken!.isNotEmpty) {
+      _refreshToken = result.refreshToken;
+    }
 
-    // جلب بيانات الحساب (الاسم والبريد والصورة) من خوادم Google
     try {
       final res = await http.get(
         Uri.parse('https://www.googleapis.com/oauth2/v3/userinfo'),
         headers: {'Authorization': 'Bearer $token'},
       );
+
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_kAccessTokenKey, _accessToken!);
+      if (_refreshToken != null) {
+        await prefs.setString(_kRefreshTokenKey, _refreshToken!);
+      }
 
       if (res.statusCode == 200) {
         final data = jsonDecode(res.body);
@@ -161,11 +194,16 @@ class GoogleDriveService {
         _userName = data['name']?.toString() ?? '';
         _userPhotoUrl = data['picture']?.toString();
 
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.setString(_kAccessTokenKey, _accessToken!);
         await prefs.setString(_kUserEmailKey, _userEmail!);
-        if (_userName != null) await prefs.setString(_kUserNameKey, _userName!);
-        if (_userPhotoUrl != null) await prefs.setString(_kUserPhotoKey, _userPhotoUrl!);
+        if (_userName != null) {
+          await prefs.setString(_kUserNameKey, _userName!);
+        }
+        if (_userPhotoUrl != null) {
+          await prefs.setString(_kUserPhotoKey, _userPhotoUrl!);
+        }
+      } else {
+        _userEmail = 'حساب Google متصل';
+        await prefs.setString(_kUserEmailKey, _userEmail!);
       }
       return true;
     } catch (e) {
@@ -178,15 +216,34 @@ class GoogleDriveService {
   /// تسجيل الخروج وحذف التوكن المحلي
   static Future<void> signOut() async {
     _accessToken = null;
+    _refreshToken = null;
     _userEmail = null;
     _userName = null;
     _userPhotoUrl = null;
 
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_kAccessTokenKey);
+    await prefs.remove(_kRefreshTokenKey);
     await prefs.remove(_kUserEmailKey);
     await prefs.remove(_kUserNameKey);
     await prefs.remove(_kUserPhotoKey);
+  }
+
+  /// جدولة رفع تلقائي مجمّع في الخلفية بعد 10 ثوانٍ من آخر تعديل لتفادي تكرار الملفات
+  static void scheduleAutoUploadToDrive({
+    required String jsonContent,
+    required String academicYear,
+    required String semesterName,
+  }) {
+    if (!_autoSyncEnabled || !isConnected) return;
+    _autoUploadDebounceTimer?.cancel();
+    _autoUploadDebounceTimer = Timer(const Duration(seconds: 10), () {
+      uploadBackupToDrive(
+        jsonContent: jsonContent,
+        academicYear: academicYear,
+        semesterName: semesterName,
+      );
+    });
   }
 
   /// رفع النسخة الاحتياطية فعلياً إلى مجلد مخصص على Google Drive
@@ -198,6 +255,16 @@ class GoogleDriveService {
   }) async {
     _lastError = null;
     try {
+      if ((_accessToken == null || _accessToken!.isEmpty) &&
+          _refreshToken != null &&
+          _refreshToken!.isNotEmpty) {
+        _accessToken = await refreshDesktopAccessToken(
+          clientId: _clientId,
+          clientSecret: _clientSecret,
+          refreshToken: _refreshToken!,
+        );
+      }
+
       if (!isConnected || _accessToken == null) {
         final ok = await signIn();
         if (!ok || _accessToken == null) return false;
@@ -208,20 +275,26 @@ class GoogleDriveService {
       });
       final driveApi = drive.DriveApi(authClient);
 
-      final targetFolder = (customFolderName != null && customFolderName.trim().isNotEmpty)
-          ? customFolderName.trim()
-          : _targetFolderName;
+      final targetFolder =
+          (customFolderName != null && customFolderName.trim().isNotEmpty)
+              ? customFolderName.trim()
+              : _targetFolderName;
 
       final folderId = await _getOrCreateFolder(driveApi, targetFolder);
 
-      final dateStr = DateTime.now().toIso8601String().replaceAll(':', '-').split('.').first;
+      final dateStr = DateTime.now()
+          .toIso8601String()
+          .replaceAll(':', '-')
+          .split('.')
+          .first;
       final safeYear = academicYear.replaceAll('/', '_');
-      final fileName = 'كنترول_العريش_الفرقة_الثالثة_${safeYear}_$dateStr.json';
+      final fileName = 'كنترول_العريش_${safeYear}_$dateStr.json';
 
       final driveFile = drive.File()
         ..name = fileName
         ..parents = [folderId]
-        ..description = 'نسخة احتياطية لقاعدة بيانات الكنترول - $semesterName ($academicYear)';
+        ..description =
+            'نسخة احتياطية لقاعدة بيانات الكنترول - $semesterName ($academicYear)';
 
       final bytes = utf8.encode(jsonContent);
       final mediaStream = Stream.value(bytes);
@@ -244,8 +317,26 @@ class GoogleDriveService {
     } catch (e) {
       debugPrint('Google Drive Upload Error: $e');
       _lastError = e.toString();
-      // إذا كان التوكن منتهي الصلاحية نحاول التجديد لمرة واحدة
-      if (e.toString().contains('401') || e.toString().contains('Unauthorized')) {
+      if (e.toString().contains('401') ||
+          e.toString().contains('Unauthorized')) {
+        if (_refreshToken != null && _refreshToken!.isNotEmpty) {
+          final refreshed = await refreshDesktopAccessToken(
+            clientId: _clientId,
+            clientSecret: _clientSecret,
+            refreshToken: _refreshToken!,
+          );
+          if (refreshed != null && refreshed.isNotEmpty) {
+            _accessToken = refreshed;
+            final prefs = await SharedPreferences.getInstance();
+            await prefs.setString(_kAccessTokenKey, refreshed);
+            return uploadBackupToDrive(
+              jsonContent: jsonContent,
+              academicYear: academicYear,
+              semesterName: semesterName,
+              customFolderName: customFolderName,
+            );
+          }
+        }
         final reAuth = await signIn();
         if (reAuth) {
           return uploadBackupToDrive(
@@ -271,8 +362,10 @@ class GoogleDriveService {
         semesterName: semesterName,
       );
 
-  static Future<String> _getOrCreateFolder(drive.DriveApi driveApi, String folderName) async {
-    final query = "mimeType = 'application/vnd.google-apps.folder' and name = '$folderName' and trashed = false";
+  static Future<String> _getOrCreateFolder(
+      drive.DriveApi driveApi, String folderName) async {
+    final query =
+        "mimeType = 'application/vnd.google-apps.folder' and name = '$folderName' and trashed = false";
     final fileList = await driveApi.files.list(q: query, spaces: 'drive');
 
     if (fileList.files != null && fileList.files!.isNotEmpty) {

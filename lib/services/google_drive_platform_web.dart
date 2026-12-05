@@ -18,6 +18,22 @@ String readMetaClientId() {
   return '';
 }
 
+Future<({String? token, String? refreshToken, String? error})>
+    requestGoogleOAuthSession(
+  String activeId, {
+  String clientSecret = '',
+}) async {
+  final res = await requestWebAccessToken(activeId);
+  return (token: res.token, refreshToken: null, error: res.error);
+}
+
+Future<String?> refreshDesktopAccessToken({
+  required String clientId,
+  String clientSecret = '',
+  required String refreshToken,
+}) async =>
+    null;
+
 Future<({String? token, String? error})> requestWebAccessToken(
     String activeId) async {
   ensureWebHelperInjected();

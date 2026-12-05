@@ -416,6 +416,8 @@ class _CoursesConfigScreenState extends State<CoursesConfigScreen> {
             ? 'الفصل الدراسي الثاني (الربيع)'
             : 'الفصل الدراسي الأول (الخريف)';
     bool carryForward = true;
+    bool autoArchive = true;
+    bool clearOldCourses = true;
 
     showDialog(
       context: context,
@@ -485,6 +487,36 @@ class _CoursesConfigScreenState extends State<CoursesConfigScreen> {
                 const SizedBox(height: 10),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
+                  value: autoArchive,
+                  activeColor: PremiumColors.goldBright,
+                  title: const Text(
+                    'أرشفة الفصل الحالي تلقائياً قبل تصفير بياناته للترم الجديد',
+                    style:
+                        TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
+                  ),
+                  subtitle: const Text(
+                    'يحفظ كافة بيانات ودرجات ومقررات الترم الحالي في الأرشيف السنوي المقفل للرجوع إليه في أي وقت، ثم يفتح الترم الجديد نظيفاً.',
+                    style: TextStyle(fontSize: 11, color: Colors.grey),
+                  ),
+                  onChanged: (v) => setModalState(() => autoArchive = v),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: clearOldCourses,
+                  activeColor: PremiumColors.itAmber,
+                  title: const Text(
+                    'إزالة مقررات الترم السابق وبدء مقررات الترم الجديد نظيفة',
+                    style:
+                        TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
+                  ),
+                  subtitle: const Text(
+                    'تظل مقررات الترم السابق محفوظة بالكامل داخل الأرشيف السنوي.',
+                    style: TextStyle(fontSize: 11, color: Colors.grey),
+                  ),
+                  onChanged: (v) => setModalState(() => clearOldCourses = v),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
                   value: carryForward,
                   activeColor: PremiumColors.successEmerald,
                   title: const Text(
@@ -516,19 +548,21 @@ class _CoursesConfigScreenState extends State<CoursesConfigScreen> {
                       : yearCtrl.text.trim(),
                   newSemesterName: selectedSem,
                   carryForwardGpa: carryForward,
+                  autoArchivePreviousTerm: autoArchive,
+                  clearPreviousCourses: clearOldCourses,
                 );
                 widget.onDatabaseChanged();
                 Navigator.pop(ctx);
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(
                     content: Text(
-                        '🔄 تم فتح [$selectedSem - ${yearCtrl.text.trim()}] بنجاح!'),
+                        '🔄 تمت أرشفة الفصل السابق وفتح [$selectedSem - ${yearCtrl.text.trim()}] بنجاح!'),
                     backgroundColor: PremiumColors.successEmerald,
                   ),
                 );
               },
               icon: const Icon(Icons.check_circle_rounded, size: 18),
-              label: const Text('تأكيد وفتح الفصل الجديد'),
+              label: const Text('تأكيد الأرشفة وفتح الفصل الجديد'),
             ),
           ],
         ),

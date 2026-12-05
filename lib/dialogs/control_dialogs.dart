@@ -1,9 +1,11 @@
 // lib/dialogs/control_dialogs.dart
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../models/control_models.dart';
 import '../services/database_service.dart';
 import '../services/file_download_helper.dart';
+import '../services/google_drive_service.dart';
 import '../services/report_service.dart';
 import '../services/supabase_service.dart';
 import '../theme/premium_theme.dart';
@@ -217,821 +219,595 @@ void showAuditTrailDialog({
   );
 }
 
-/// 2. الفاحص الذكي قبل التشميع وتأكيد القفل النهائي (Pre-Lock Anomaly Detector)
-void showPreLockAnomalyDialog({
-  required BuildContext context,
-  required bool isDark,
-  required VoidCallback onLockedSuccess,
-}) {
-  final anomalies = DatabaseService.runPreLockAnomalyAudit();
-  final criticalCount =
-      anomalies.where((a) => a.severity == 'CRITICAL').length;
-  final warningCount = anomalies.where((a) => a.severity == 'WARNING').length;
-
-  showDialog(
-    context: context,
-    builder: (ctx) => _PreLockAuditDialogBody(
-      isDark: isDark,
-      anomalies: anomalies,
-      criticalCount: criticalCount,
-      warningCount: warningCount,
-      onLockedSuccess: onLockedSuccess,
-    ),
-  );
-}
-
-class _PreLockAuditDialogBody extends StatefulWidget {
-  final bool isDark;
-  final List<PreLockAnomaly> anomalies;
-  final int criticalCount;
-  final int warningCount;
-  final VoidCallback onLockedSuccess;
-
-  const _PreLockAuditDialogBody({
-    required this.isDark,
-    required this.anomalies,
-    required this.criticalCount,
-    required this.warningCount,
-    required this.onLockedSuccess,
-  });
-
-  @override
-  State<_PreLockAuditDialogBody> createState() =>
-      _PreLockAuditDialogBodyState();
-}
-
-class _PreLockAuditDialogBodyState extends State<_PreLockAuditDialogBody> {
-  final _pinCtrl = TextEditingController();
-  final _notesCtrl = TextEditingController(text: 'اعتماد وتشميع رسمي');
-  String? _pinError;
-
-  @override
-  void dispose() {
-    _pinCtrl.dispose();
-    _notesCtrl.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final hasAnyAnomalies = widget.anomalies.isNotEmpty;
-
-    return AlertDialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-      title: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(
-              color: (hasAnyAnomalies
-                      ? PremiumColors.goldBright
-                      : PremiumColors.successEmerald)
-                  .withOpacity(0.16),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Icon(
-              hasAnyAnomalies
-                  ? Icons.rule_folder_rounded
-                  : Icons.verified_rounded,
-              color: hasAnyAnomalies
-                  ? PremiumColors.goldBright
-                  : PremiumColors.successEmerald,
-              size: 26,
-            ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'الفاحص الذكي قبل التشميع واعتماد النتيجة (Pre-Lock Audit)',
-                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15.5),
-                ),
-                Text(
-                  hasAnyAnomalies
-                      ? 'تم اكتشاف ${widget.criticalCount} ملاحظة حرجة و ${widget.warningCount} تنبيه للمراجعة قبل القفل'
-                      : '✅ جميع الدرجات والأرقام السرية مكتملة ومتوافقة 100% وجاهزة للتشميع',
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    color: hasAnyAnomalies
-                        ? PremiumColors.goldBright
-                        : PremiumColors.successEmerald,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-      content: SizedBox(
-        width: 720,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (hasAnyAnomalies)
-                Container(
-                  constraints: const BoxConstraints(maxHeight: 250),
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: widget.isDark
-                        ? const Color(0xFF0B1324)
-                        : const Color(0xFFF8FAFC),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: PremiumColors.goldBright.withOpacity(0.45),
-                    ),
-                  ),
-                  child: ListView.separated(
-                    shrinkWrap: true,
-                    itemCount: widget.anomalies.length,
-                    separatorBuilder: (_, __) => const SizedBox(height: 8),
-                    itemBuilder: (context, i) {
-                      final item = widget.anomalies[i];
-                      final isCrit = item.severity == 'CRITICAL';
-                      final isWarn = item.severity == 'WARNING';
-                      final c = isCrit
-                          ? PremiumColors.dangerRuby
-                          : (isWarn
-                              ? PremiumColors.goldBright
-                              : PremiumColors.csBlue);
-
-                      return Container(
-                        padding: const EdgeInsets.all(10),
-                        decoration: BoxDecoration(
-                          color: c.withOpacity(0.10),
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: c.withOpacity(0.45)),
-                        ),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Icon(
-                              isCrit
-                                  ? Icons.error_rounded
-                                  : (isWarn
-                                      ? Icons.warning_amber_rounded
-                                      : Icons.info_rounded),
-                              color: c,
-                              size: 20,
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    '[${item.category}] ${item.title}',
-                                    style: TextStyle(
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 12,
-                                      color: c,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    item.details,
-                                    style: const TextStyle(fontSize: 11.5),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      );
-                    },
-                  ),
-                ),
-              const SizedBox(height: 14),
-              Row(
-                children: [
-                  Expanded(
-                    flex: 3,
-                    child: TextFormField(
-                      controller: _notesCtrl,
-                      decoration: const InputDecoration(
-                        labelText: 'ملاحظات / رقم محضر الاعتماد',
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    flex: 2,
-                    child: TextFormField(
-                      controller: _pinCtrl,
-                      obscureText: true,
-                      decoration: const InputDecoration(
-                        labelText: 'الرمز السري لرئيس الكنترول',
-                        prefixIcon: Icon(Icons.lock_rounded),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              if (_pinError != null) ...[
-                const SizedBox(height: 8),
-                Text(
-                  _pinError!,
-                  style: const TextStyle(
-                      color: PremiumColors.dangerRuby,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 12),
-                ),
-              ],
-            ],
-          ),
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('تراجع للمراجعة'),
-        ),
-        FilledButton.icon(
-          style: FilledButton.styleFrom(
-              backgroundColor: PremiumColors.dangerRuby),
-          onPressed: () {
-            final ok = DatabaseService.lockResult(
-              actor: DatabaseService.settings.controlHeadName,
-              pin: _pinCtrl.text,
-              notes: _notesCtrl.text,
-            );
-            if (ok) {
-              widget.onLockedSuccess();
-              Navigator.pop(context);
-            } else {
-              setState(() {
-                _pinError = '❌ الرمز السري غير صحيح! يرجى إدخال رمز رئيس الكنترول.';
-              });
-            }
-          },
-          icon: const Icon(Icons.lock_rounded, size: 18),
-          label: Text(hasAnyAnomalies
-              ? 'تجاوز التحذيرات وتأكيد التشميع'
-              : 'تأكيد تشميع النتيجة نهائياً'),
-        ),
-      ],
-    );
-  }
-}
-
-/// 3. نافذة مدقق متطلبات التخرج وإخلاء الطرف الأكاديمي (Graduation Audit)
-void showGraduationAuditDialog({
-  required BuildContext context,
-  required bool isDark,
-  required String departmentFilter,
-}) {
-  final results =
-      DatabaseService.runGraduationAudit(department: departmentFilter);
-  final eligibleCount = results.where((r) => r.isEligible).length;
-  final notEligibleCount = results.length - eligibleCount;
-
-  showDialog(
-    context: context,
-    builder: (ctx) => AlertDialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-      title: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(
-              color: PremiumColors.successEmerald.withOpacity(0.16),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: const Icon(Icons.school_rounded,
-                color: PremiumColors.successEmerald, size: 26),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'مدقق متطلبات التخرج وإخلاء الطرف الأكاديمي ($departmentFilter)',
-                  style: const TextStyle(
-                      fontWeight: FontWeight.bold, fontSize: 15.5),
-                ),
-                Text(
-                  'شرط التخرج: ${DatabaseService.settings.requiredGraduationHours} ساعة معتمدة + معدل تراكمي ≥ ${DatabaseService.settings.minGraduationCgpa.toStringAsFixed(2)} + اجتياز كافة المقررات',
-                  style: const TextStyle(fontSize: 11, color: Colors.grey),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-      content: SizedBox(
-        width: 780,
-        height: 470,
-        child: Column(
-          children: [
-            Row(
-              children: [
-                ControlDialogKpiChip(
-                  label: 'إجمالي المفحوصين',
-                  value: '${results.length} طالب',
-                  color: PremiumColors.csBlue,
-                ),
-                const SizedBox(width: 8),
-                ControlDialogKpiChip(
-                  label: 'مؤهلون للتخرج',
-                  value: '$eligibleCount خريج',
-                  color: PremiumColors.successEmerald,
-                ),
-                const SizedBox(width: 8),
-                ControlDialogKpiChip(
-                  label: 'غير مستوفين للشروط',
-                  value: '$notEligibleCount طالب',
-                  color: PremiumColors.dangerRuby,
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Expanded(
-              child: results.isEmpty
-                  ? const Center(child: Text('لا يوجد طلاب في الشعبة المختارة.'))
-                  : ListView.separated(
-                      itemCount: results.length,
-                      separatorBuilder: (_, __) => const Divider(height: 6),
-                      itemBuilder: (context, i) {
-                        final r = results[i];
-                        final color = r.isEligible
-                            ? PremiumColors.successEmerald
-                            : PremiumColors.dangerRuby;
-                        return ListTile(
-                          dense: true,
-                          leading: CircleAvatar(
-                            backgroundColor: color.withOpacity(0.16),
-                            child: Icon(
-                              r.isEligible
-                                  ? Icons.check_circle_rounded
-                                  : Icons.pending_actions_rounded,
-                              color: color,
-                              size: 18,
-                            ),
-                          ),
-                          title: Text(
-                            '[${r.student.id}] ${r.student.name} (${r.student.department})',
-                            style: const TextStyle(
-                                fontWeight: FontWeight.bold, fontSize: 12.5),
-                          ),
-                          subtitle: Text(
-                            'الساعات: ${r.totalEarnedHours}/${r.requiredHours} س • ${r.statusLabel}',
-                            style: TextStyle(fontSize: 11, color: color),
-                          ),
-                          trailing: Text(
-                            'CGPA: ${r.liveCgpa.toStringAsFixed(3)}',
-                            style: TextStyle(
-                                fontWeight: FontWeight.w900, color: color),
-                          ),
-                        );
-                      },
-                    ),
-            ),
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(
-            onPressed: () => Navigator.pop(ctx), child: const Text('إغلاق')),
-        OutlinedButton.icon(
-          onPressed: () {
-            final html = ReportService.buildGraduationAuditExcelHtml(
-              academicYear: DatabaseService.academicYear,
-              semesterName: DatabaseService.semesterName,
-              department: departmentFilter,
-            );
-            ReportService.downloadDocument(
-              content: html,
-              fileName: 'كشف_تدقيق_التخرج_$departmentFilter.xls',
-              mimeType: 'application/vnd.ms-excel',
-            );
-          },
-          icon: const Icon(Icons.grid_on_rounded, size: 17),
-          label: const Text('تصدير Excel'),
-        ),
-        FilledButton.icon(
-          style: FilledButton.styleFrom(
-              backgroundColor: PremiumColors.successEmerald),
-          onPressed: () {
-            final html = ReportService.buildGraduationAuditPrintHtml(
-              academicYear: DatabaseService.academicYear,
-              semesterName: DatabaseService.semesterName,
-              department: departmentFilter,
-            );
-            ReportService.printDocument(html);
-          },
-          icon: const Icon(Icons.print_rounded, size: 17),
-          label: const Text('طباعة كشف الخريجين الرسمي'),
-        ),
-      ],
-    ),
-  );
-}
-
-/// 4. نافذة مراجعة واعتماد رصد أعضاء هيئة التدريس الوارد من بوابة الأساتذة السحابية
-void showDoctorPortalSubmissionsDialog({
-  required BuildContext context,
-  required bool isDark,
-  required VoidCallback onMerged,
-}) {
-  showDialog(
-    context: context,
-    builder: (ctx) => _DoctorSubmissionsDialogBody(
-      isDark: isDark,
-      onMerged: onMerged,
-    ),
-  );
-}
-
-class _DoctorSubmissionsDialogBody extends StatefulWidget {
-  final bool isDark;
-  final VoidCallback onMerged;
-
-  const _DoctorSubmissionsDialogBody({
-    required this.isDark,
-    required this.onMerged,
-  });
-
-  @override
-  State<_DoctorSubmissionsDialogBody> createState() =>
-      _DoctorSubmissionsDialogBodyState();
-}
-
-class _DoctorSubmissionsDialogBodyState
-    extends State<_DoctorSubmissionsDialogBody> {
-  bool _loading = true;
-  List<Map<String, dynamic>> _submissions = [];
-
-  @override
-  void initState() {
-    super.initState();
-    _loadSubmissions();
-  }
-
-  Future<void> _loadSubmissions() async {
-    setState(() => _loading = true);
-    final list = await SupabaseService.fetchPendingDoctorSubmissions();
-    if (!mounted) return;
-    setState(() {
-      _submissions = list;
-      _loading = false;
-    });
-  }
-
-  void _downloadDoctorPortalFile() {
-    ReportService.downloadDocument(
-      content: SupabaseService.buildDoctorPortalHtml(),
-      fileName: 'doctor_portal.html',
-      mimeType: 'text/html;charset=utf-8',
-    );
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text(
-            '✅ تم تنزيل ملف (doctor_portal.html)! أرسله لأي دكتور مادة عبر واتساب أو الإيميل ليفتح به كشف طلابه ويرصد الدرجات مباشرة.'),
-        backgroundColor: PremiumColors.successEmerald,
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final canEdit = !DatabaseService.isResultLocked &&
-        DatabaseService.activeRole.canEditGrades;
-
-    return AlertDialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-      title: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(
-              color: PremiumColors.isTeal.withOpacity(0.16),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: const Icon(Icons.co_present_rounded,
-                color: PremiumColors.isTeal, size: 26),
-          ),
-          const SizedBox(width: 10),
-          const Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'بوابة أعضاء هيئة التدريس — كشوف الرصد المعلقة للمراجعة',
-                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15.5),
-                ),
-                Text(
-                  'استقبال ومراجعة درجات أعمال السنة والتحريري المرسلة من الأساتذة عبر Supabase',
-                  style: TextStyle(fontSize: 11, color: Colors.grey),
-                ),
-              ],
-            ),
-          ),
-          FilledButton.tonalIcon(
-            onPressed: _downloadDoctorPortalFile,
-            icon: const Icon(Icons.download_rounded, size: 17),
-            label: const Text('تنزيل ملف بوابة الأساتذة (.html)',
-                style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold)),
-          ),
-          const SizedBox(width: 6),
-          IconButton(
-            tooltip: 'تحديث القائمة',
-            icon: const Icon(Icons.refresh_rounded),
-            onPressed: _loadSubmissions,
-          ),
-        ],
-      ),
-      content: SizedBox(
-        width: 780,
-        height: 450,
-        child: _loading
-            ? const Center(child: CircularProgressIndicator())
-            : _submissions.isEmpty
-                ? Center(
-                    child: Container(
-                      padding: const EdgeInsets.all(22),
-                      decoration: BoxDecoration(
-                        color: widget.isDark
-                            ? const Color(0xFF0B1324)
-                            : const Color(0xFFF8FAFC),
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(
-                            color: PremiumColors.isTeal.withOpacity(0.45)),
-                      ),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(Icons.co_present_rounded,
-                              size: 46, color: PremiumColors.isTeal),
-                          const SizedBox(height: 10),
-                          const Text(
-                            'لا توجد كشوف رصد معلقة من أعضاء هيئة التدريس حالياً',
-                            style: TextStyle(
-                                fontWeight: FontWeight.w900, fontSize: 14.5),
-                          ),
-                          const SizedBox(height: 10),
-                          const Text(
-                            'كيف يرسل دكتور المادة درجاته للكنترول؟\n'
-                            '1. اضغط زر «تنزيل ملف بوابة الأساتذة (.html)» وأرسله للدكتور (على واتساب أو الإيميل).\n'
-                            '2. يفتح الدكتور الملف على موبايله أو اللابتوب، ويختار الفرقة والمادة فيظهر له طلابه تلقائياً.\n'
-                            '3. يرصد الدرجات ويضغط «إرسال للكنترول» — فتصل هنا فوراً لتعتمدها بضغطة زر!',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                                fontSize: 12,
-                                color: Colors.grey,
-                                height: 1.6),
-                          ),
-                          const SizedBox(height: 14),
-                          FilledButton.icon(
-                            style: FilledButton.styleFrom(
-                                backgroundColor: PremiumColors.isTeal),
-                            onPressed: _downloadDoctorPortalFile,
-                            icon: const Icon(Icons.file_download_rounded,
-                                size: 18),
-                            label: const Text(
-                                'تنزيل ملف بوابة الأساتذة الآن (doctor_portal.html)'),
-                          ),
-                        ],
-                      ),
-                    ),
-                  )
-                : ListView.separated(
-                    itemCount: _submissions.length,
-                    separatorBuilder: (_, __) => const SizedBox(height: 8),
-                    itemBuilder: (context, i) {
-                      final sub = _submissions[i];
-                      final entries = (sub['entries'] as List?) ?? [];
-                      final modeLabel = sub['grading_mode'] == 'SECRET_WRITTEN'
-                          ? 'تحريري سري (60)'
-                          : 'أعمال السنة (40)';
-
-                      return Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: widget.isDark
-                              ? const Color(0xFF0B1324)
-                              : const Color(0xFFF8FAFC),
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(
-                              color: PremiumColors.isTeal.withOpacity(0.45)),
-                        ),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    '${sub['course_code']} — ${sub['course_name']} ($modeLabel)',
-                                    style: const TextStyle(
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: 13),
-                                  ),
-                                  const SizedBox(height: 3),
-                                  Text(
-                                    'أستاذ المادة: ${sub['instructor_name'] ?? "غير محدد"} • عدد السجلات: ${entries.length} طالب',
-                                    style: const TextStyle(
-                                        fontSize: 11.5, color: Colors.grey),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            OutlinedButton(
-                              onPressed: canEdit
-                                  ? () async {
-                                      await SupabaseService
-                                          .rejectDoctorSubmission(
-                                              sub['id'].toString());
-                                      await _loadSubmissions();
-                                    }
-                                  : null,
-                              child: const Text('رفض',
-                                  style: TextStyle(
-                                      color: PremiumColors.dangerRuby)),
-                            ),
-                            const SizedBox(width: 8),
-                            FilledButton.icon(
-                              style: FilledButton.styleFrom(
-                                  backgroundColor:
-                                      PremiumColors.successEmerald),
-                              onPressed: canEdit
-                                  ? () async {
-                                      final count = await SupabaseService
-                                          .approveAndMergeDoctorSubmission(sub);
-                                      widget.onMerged();
-                                      await _loadSubmissions();
-                                      if (context.mounted) {
-                                        ScaffoldMessenger.of(context)
-                                            .showSnackBar(
-                                          SnackBar(
-                                            content: Text(
-                                                '✅ تم اعتماد ودمج ($count) درجة في الكنترول بنجاح!'),
-                                            backgroundColor:
-                                                PremiumColors.successEmerald,
-                                          ),
-                                        );
-                                      }
-                                    }
-                                  : null,
-                              icon: const Icon(Icons.check_circle_rounded,
-                                  size: 16),
-                              label: const Text('اعتماد ودمج'),
-                            ),
-                          ],
-                        ),
-                      );
-                    },
-                  ),
-      ),
-      actions: [
-        TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('إغلاق')),
-      ],
-    );
-  }
-}
-
-/// 5. نافذة استعادة قاعدة البيانات من ملف JSON
+/// 2. نافذة استعادة نسخة احتياطية JSON أو تحديث المقررات والدكاترة
 void showRestoreBackupDialog({
   required BuildContext context,
   required VoidCallback onRestored,
 }) {
-  final textController = TextEditingController();
-  String? statusMessage;
-  bool isSuccess = false;
-  bool isProcessing = false;
+  final messenger = ScaffoldMessenger.of(context);
+  final jsonCtrl = TextEditingController();
+  String? previewMessage;
+  bool isPreviewValid = false;
+
+  void analyzeInput(String raw, void Function(void Function()) setModalState) {
+    final clean = raw.trim();
+    if (clean.isEmpty) {
+      setModalState(() {
+        previewMessage = null;
+        isPreviewValid = false;
+      });
+      return;
+    }
+    try {
+      final decoded = jsonDecode(clean);
+      if (decoded is List) {
+        setModalState(() {
+          isPreviewValid = true;
+          previewMessage =
+              '✅ تم التعرف على قائمة مقررات (${decoded.length} مقرر) لتحديث المواد والدكاترة مع الحفاظ على الطلاب والدرجات.';
+        });
+        return;
+      }
+      if (decoded is Map) {
+        var map = Map<String, dynamic>.from(decoded);
+        if (!map.containsKey('students') &&
+            !map.containsKey('courses') &&
+            map['payload'] is Map) {
+          map = Map<String, dynamic>.from(map['payload'] as Map);
+        }
+        if (map['courses'] is List &&
+            (!map.containsKey('students') || map['coursesOnly'] == true)) {
+          final cLen = (map['courses'] as List).length;
+          setModalState(() {
+            isPreviewValid = true;
+            previewMessage =
+                '✅ ملف تحديث مقررات ودكاترة فقط ($cLen مقرر) — سيتم التحديث دون المساس ببيانات الطلاب أو الدرجات.';
+          });
+          return;
+        }
+        if (map['students'] is List && map['courses'] is List) {
+          final sLen = (map['students'] as List).length;
+          final cLen = (map['courses'] as List).length;
+          final yr = map['academicYear']?.toString() ?? '';
+          setModalState(() {
+            isPreviewValid = true;
+            previewMessage =
+                '✅ نسخة قاعدة بيانات كاملة صالحة: الطلاب ($sLen طالب) • المقررات ($cLen مقرر) ${yr.isNotEmpty ? "• العام: $yr" : ""}';
+          });
+          return;
+        }
+      }
+      setModalState(() {
+        isPreviewValid = false;
+        previewMessage =
+            '⚠️ الملف لا يحتوي على بنية بيانات الكنترول المطلوبة.';
+      });
+    } catch (e) {
+      setModalState(() {
+        isPreviewValid = false;
+        previewMessage = '❌ صيغة JSON غير مكتملة أو غير صالحة.';
+      });
+    }
+  }
 
   showDialog(
     context: context,
-    builder: (dialogCtx) {
-      return StatefulBuilder(
-        builder: (context, setDialogState) {
-          void processJson(String content) {
-            if (content.trim().isEmpty) return;
-            setDialogState(() => isProcessing = true);
-
-            final result = DatabaseService.restoreDatabaseFromJson(content);
-            setDialogState(() {
-              isProcessing = false;
-              if (result['success'] == true) {
-                isSuccess = true;
-                statusMessage =
-                    '✅ تم التعرف بنجاح على النسخة:\n'
-                    '• الطلاب: ${result['studentsCount']} طالب\n'
-                    '• المقررات: ${result['coursesCount']} مقرراً\n'
-                    '• العام الجامعي: ${result['year']} (${result['semester']})';
-              } else {
-                isSuccess = false;
-                statusMessage = '❌ ${result['message']}';
-              }
-            });
-          }
-
-          return AlertDialog(
-            shape:
-                RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-            title: Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: PremiumColors.csBlue.withOpacity(0.15),
-                    borderRadius: BorderRadius.circular(8),
+    builder: (ctx) => StatefulBuilder(
+      builder: (context, setModalState) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        title: const Row(
+          children: [
+            Icon(Icons.settings_backup_restore_rounded,
+                color: PremiumColors.csBlue, size: 26),
+            SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                'استعادة نسخة قاعدة البيانات أو تحديث المقررات (JSON)',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15.5),
+              ),
+            ),
+          ],
+        ),
+        content: SizedBox(
+          width: 640,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'يمكنك استرجاع نسخة احتياطية كاملة (.json) أو رفع ملف JSON مخصص لتحديث أسماء المواد والأكواد والدكاترة فقط دون المساس بالطلاب والدرجات:',
+                style: TextStyle(fontSize: 12, color: Colors.grey),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    flex: 3,
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                          backgroundColor: PremiumColors.csBlue),
+                      onPressed: () async {
+                        final content = await pickJsonFile();
+                        if (content != null && content.isNotEmpty) {
+                          jsonCtrl.text = content;
+                          analyzeInput(content, setModalState);
+                        }
+                      },
+                      icon: const Icon(Icons.folder_open_rounded, size: 17),
+                      label: const Text('اختيار ملف النسخة الاحتياطية (.json)'),
+                    ),
                   ),
-                  child: const Icon(Icons.settings_backup_restore_rounded,
-                      color: PremiumColors.csBlue),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    flex: 2,
+                    child: OutlinedButton.icon(
+                      onPressed: () => DatabaseService.exportCoursesOnlyJson(),
+                      icon: const Icon(Icons.download_rounded, size: 16),
+                      label: const Text('تنزيل JSON المقررات فقط',
+                          style: TextStyle(fontSize: 11.5)),
+                    ),
+                  ),
+                ],
+              ),
+              if (previewMessage != null) ...[
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: (isPreviewValid
+                            ? PremiumColors.successEmerald
+                            : PremiumColors.dangerRuby)
+                        .withOpacity(0.14),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: isPreviewValid
+                          ? PremiumColors.successEmerald
+                          : PremiumColors.dangerRuby,
+                    ),
+                  ),
+                  child: Text(
+                    previewMessage!,
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 12,
+                      color: isPreviewValid
+                          ? PremiumColors.successEmerald
+                          : PremiumColors.dangerRuby,
+                    ),
+                  ),
                 ),
-                const SizedBox(width: 12),
-                const Text('استعادة قاعدة بيانات الكنترول (JSON Backup)',
-                    style:
-                        TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
               ],
-            ),
-            content: SizedBox(
-              width: 580,
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    OutlinedButton.icon(
-                      onPressed: isProcessing
-                          ? null
-                          : () async {
-                              final content = await pickJsonFile();
-                              if (content != null && content.isNotEmpty) {
-                                textController.text = content;
-                                processJson(content);
-                              }
-                            },
-                      icon: const Icon(Icons.file_open_rounded),
-                      label: const Text(
-                          '📂 اختيار ملف النسخة الاحتياطية من الجهاز (.json)'),
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: textController,
-                      maxLines: 4,
-                      decoration: const InputDecoration(
-                        hintText:
-                            'أو الصق محتوى ملف النسخة هنا مباشرة (Ctrl + V)...',
-                      ),
-                      onChanged: (txt) => processJson(txt),
-                    ),
-                    const SizedBox(height: 12),
-                    if (statusMessage != null)
-                      Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: isSuccess
-                              ? PremiumColors.successEmerald.withOpacity(0.12)
-                              : Colors.red.withOpacity(0.12),
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(
-                            color: isSuccess
-                                ? PremiumColors.successEmerald
-                                : Colors.red,
-                          ),
-                        ),
-                        child: Text(statusMessage!,
-                            style: const TextStyle(
-                                fontSize: 12.5, fontWeight: FontWeight.bold)),
-                      ),
-                  ],
+              const SizedBox(height: 10),
+              TextField(
+                controller: jsonCtrl,
+                maxLines: 7,
+                decoration: const InputDecoration(
+                  hintText: 'أو الصق محتوى ملف الـ JSON هنا مباشرة...',
                 ),
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(dialogCtx),
-                child: const Text('إلغاء'),
-              ),
-              FilledButton.icon(
-                onPressed: isSuccess
-                    ? () {
-                        Navigator.pop(dialogCtx);
-                        onRestored();
-                      }
-                    : null,
-                icon: const Icon(Icons.check_circle_rounded),
-                label: const Text('تأكيد الاسترجاع'),
-                style: FilledButton.styleFrom(
-                    backgroundColor: PremiumColors.successEmerald),
+                onChanged: (v) => analyzeInput(v, setModalState),
               ),
             ],
-          );
-        },
-      );
-    },
-  );
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(
+                backgroundColor: PremiumColors.successEmerald),
+            onPressed: jsonCtrl.text.trim().isEmpty
+                ? null
+                : () {
+                    final res =
+                        DatabaseService.restoreDatabaseFromJson(jsonCtrl.text);
+                    if (res['success'] == true) {
+                      Navigator.pop(ctx);
+                      onRestored();
+                      final isCoursesOnly = res['mode'] == 'courses_only';
+                      messenger.showSnackBar(
+                        SnackBar(
+                          content: Text(isCoursesOnly
+                              ? '✅ تم تحديث (${res['updatedCount']}) مقرر وإضافة (${res['addedCount']}) مقرر بنجاح!'
+                              : '♻️ تم استرجاع (${res['studentsCount']}) طالب و(${res['coursesCount']}) مقرر بنجاح!'),
+                          backgroundColor: PremiumColors.successEmerald,
+                        ),
+                      );
+                    } else {
+                      setModalState(() {
+                        isPreviewValid = false;
+                        previewMessage =
+                            res['message']?.toString() ?? 'تعذر الاسترجاع';
+                      });
+                    }
+                  },
+            icon: const Icon(Icons.check_circle_rounded, size: 18),
+            label: const Text('تأكيد الاسترجاع'),
+          ),
+        ],
+      ),
+    ),
+  ).whenComplete(() => jsonCtrl.dispose());
 }
 
-/// 6. نافذة إضافة أو تعديل طالب بالكامل
+/// 3. نافذة إدارة الأرقام السرية وفك الشفرة (Blind Grading)
+void showFullSecretNumbersDialog({
+  required BuildContext context,
+  required CourseMetadata course,
+  required List<StudentRecord> enrolledStudents,
+  required VoidCallback onUpdated,
+}) {
+  final startNumCtrl = TextEditingController(text: '1001');
+  final pasteSecretsCtrl = TextEditingController();
+  bool randomize = true;
+
+  showDialog(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (context, setModalState) {
+        final grades = DatabaseService.getGradesForCourse(course.name);
+        final hasSecrets = DatabaseService.hasSecretNumbers(course.name);
+
+        return AlertDialog(
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+          title: Row(
+            children: [
+              const Icon(Icons.vpn_key_rounded,
+                  color: Color(0xFFB45309), size: 26),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'الأرقام السرية وفك الشفرة — ${course.name} (${course.code})',
+                  style: const TextStyle(
+                      fontWeight: FontWeight.bold, fontSize: 15.5),
+                ),
+              ),
+            ],
+          ),
+          content: SizedBox(
+            width: 720,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFB45309).withOpacity(0.12),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFFB45309)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          '1. توليد الأرقام السرية لكراسات الإجابة:',
+                          style: TextStyle(
+                              fontWeight: FontWeight.bold, fontSize: 13),
+                        ),
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            SizedBox(
+                              width: 150,
+                              child: TextFormField(
+                                controller: startNumCtrl,
+                                keyboardType: TextInputType.number,
+                                decoration: const InputDecoration(
+                                    labelText: 'بداية الترقيم السري'),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            FilterChip(
+                              label: Text(randomize
+                                  ? 'توزيع عشوائي مشفر'
+                                  : 'ترقيم متسلسل'),
+                              selected: randomize,
+                              onSelected: (v) =>
+                                  setModalState(() => randomize = v),
+                            ),
+                            const Spacer(),
+                            FilledButton.icon(
+                              style: FilledButton.styleFrom(
+                                  backgroundColor: const Color(0xFFB45309)),
+                              onPressed: () {
+                                final start =
+                                    int.tryParse(startNumCtrl.text.trim()) ??
+                                        1001;
+                                DatabaseService.generateSecretNumbersForCourse(
+                                  courseName: course.name,
+                                  startingNumber: start,
+                                  randomize: randomize,
+                                );
+                                setModalState(() {});
+                                onUpdated();
+                              },
+                              icon: const Icon(Icons.shuffle_rounded, size: 17),
+                              label: Text(hasSecrets
+                                  ? 'إعادة توليد الأرقام السرية'
+                                  : 'توليد الأرقام السرية الآن'),
+                            ),
+                          ],
+                        ),
+                        if (hasSecrets) ...[
+                          const SizedBox(height: 10),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: OutlinedButton.icon(
+                                  onPressed: () {
+                                    final html = ReportService
+                                        .buildSecretGradingSheetExcelHtml(
+                                      course: course,
+                                      enrolledStudents: enrolledStudents,
+                                      gradesMap: grades,
+                                      academicYear:
+                                          DatabaseService.academicYear,
+                                      semesterName:
+                                          DatabaseService.semesterName,
+                                    );
+                                    ReportService.downloadDocument(
+                                      content: html,
+                                      fileName:
+                                          'كشف_رصد_سري_${course.code}.xls',
+                                      mimeType: 'application/vnd.ms-excel',
+                                    );
+                                  },
+                                  icon: const Icon(Icons.description_rounded,
+                                      size: 16),
+                                  label: const Text(
+                                      'تنزيل كشف الرصد السري للدكتور (Excel)'),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: OutlinedButton.icon(
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: PremiumColors.dangerRuby,
+                                    side: const BorderSide(
+                                        color: PremiumColors.dangerRuby),
+                                  ),
+                                  onPressed: () {
+                                    final html = ReportService
+                                        .buildSecretDecryptionKeyExcelHtml(
+                                      course: course,
+                                      enrolledStudents: enrolledStudents,
+                                      gradesMap: grades,
+                                      academicYear:
+                                          DatabaseService.academicYear,
+                                      semesterName:
+                                          DatabaseService.semesterName,
+                                    );
+                                    ReportService.downloadDocument(
+                                      content: html,
+                                      fileName:
+                                          'كشف_فك_الشفرة_${course.code}.xls',
+                                      mimeType: 'application/vnd.ms-excel',
+                                    );
+                                  },
+                                  icon: const Icon(Icons.lock_person_rounded,
+                                      size: 16),
+                                  label: const Text(
+                                      'كشف فك الشفرة للكنترول (سري)'),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  const Text(
+                    '2. فك الشفرة واستيراد درجات التحريري (الرقم السري ثم الدرجة من 60):',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      FilledButton.tonalIcon(
+                        onPressed: () async {
+                          final txt = await ReportService.pickFileContent();
+                          if (txt != null && txt.isNotEmpty) {
+                            pasteSecretsCtrl.text = txt;
+                          }
+                        },
+                        icon: const Icon(Icons.upload_file_rounded, size: 16),
+                        label: const Text('استيراد ملف كشف الرصد السري'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: pasteSecretsCtrl,
+                    maxLines: 5,
+                    decoration: const InputDecoration(
+                      hintText:
+                          'الصق عمودي (الرقم السري ثم الدرجة من 60) من Excel هنا:\n1001\t48\n1002\t53',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('إغلاق'),
+            ),
+            FilledButton.icon(
+              style: FilledButton.styleFrom(
+                  backgroundColor: PremiumColors.successEmerald),
+              onPressed: () {
+                final map = ReportService.parseSecretGradesText(
+                    pasteSecretsCtrl.text);
+                if (map.isNotEmpty) {
+                  final count = DatabaseService.applySecretGradesBatch(
+                    courseName: course.name,
+                    secretToScoreMap: map,
+                  );
+                  onUpdated();
+                  Navigator.pop(ctx);
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(
+                          '🔓 تم فك الشفرة ورصد درجات التحريري لعدد ($count) طالب بنجاح!'),
+                      backgroundColor: PremiumColors.successEmerald,
+                    ),
+                  );
+                }
+              },
+              icon: const Icon(Icons.lock_open_rounded, size: 17),
+              label: const Text('فك الشفرة وحفظ الدرجات'),
+            ),
+          ],
+        );
+      },
+    ),
+  ).whenComplete(() {
+    startNumCtrl.dispose();
+    pasteSecretsCtrl.dispose();
+  });
+}
+
+/// 4. نافذة استيراد الطلاب بالجملة من Excel (يدعم حتى 15 مادة مسجلة)
+void showFullBulkStudentsImportDialog({
+  required BuildContext context,
+  required List<CourseMetadata> allCourses,
+  required VoidCallback onImported,
+}) {
+  final textCtrl = TextEditingController();
+  bool replaceAll = false;
+
+  showDialog(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (context, setModalState) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        title: const Row(
+          children: [
+            Icon(Icons.upload_file_rounded,
+                color: PremiumColors.csBlue, size: 26),
+            SizedBox(width: 10),
+            Text(
+              'استيراد وقيد الطلاب والمقررات المسجلة من Excel (حتى 15 مادة)',
+              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15.5),
+            ),
+          ],
+        ),
+        content: SizedBox(
+          width: 660,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'نزّل نموذج شيت التسجيل (يدعم 15 مادة مسجلة لكل طالب) واملأه في Excel ثم ارفعه هنا أو الصق الصفوف مباشرة:',
+                style: TextStyle(fontSize: 12, color: Colors.grey),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () {
+                        final html =
+                            ReportService.buildStudentsImportTemplateExcelHtml(
+                          academicYear: DatabaseService.academicYear,
+                          semesterName: DatabaseService.semesterName,
+                        );
+                        ReportService.downloadDocument(
+                          content: html,
+                          fileName: 'نموذج_قيد_الطلاب_15_مادة.xls',
+                          mimeType: 'application/vnd.ms-excel',
+                        );
+                      },
+                      icon: const Icon(Icons.download_rounded, size: 16),
+                      label: const Text('تنزيل شيت التسجيل (15 مادة)'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                          backgroundColor: PremiumColors.csBlue),
+                      onPressed: () async {
+                        final content = await ReportService.pickFileContent();
+                        if (content != null && content.isNotEmpty) {
+                          textCtrl.text = content;
+                        }
+                      },
+                      icon: const Icon(Icons.file_open_rounded, size: 16),
+                      label: const Text('اختيار ملف Excel (.xls / .csv)'),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                value: replaceAll,
+                title: const Text(
+                  'إحلال كامل للدفعة الحالية (حذف الطلاب السابقين واستبدالهم بالملف)',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                ),
+                subtitle: const Text(
+                  'عند الإيقاف: يتم دمج الطلاب الجدد وتحديث مقررات الطلاب الموجودين.',
+                  style: TextStyle(fontSize: 11, color: Colors.grey),
+                ),
+                onChanged: (v) => setModalState(() => replaceAll = v),
+              ),
+              TextField(
+                controller: textCtrl,
+                maxLines: 6,
+                decoration: const InputDecoration(
+                  hintText: 'أو الصق بيانات شيت الطلاب من Excel هنا (Ctrl + V)...',
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(
+                backgroundColor: PremiumColors.successEmerald),
+            onPressed: () {
+              final mutableCourses = List<CourseMetadata>.from(allCourses);
+              final parsed = ReportService.parseStudentsFromText(
+                rawText: textCtrl.text,
+                allCourses: mutableCourses,
+              );
+              if (parsed.isNotEmpty) {
+                DatabaseService.importStudentsBatch(parsed,
+                    replaceAll: replaceAll);
+                onImported();
+                Navigator.pop(ctx);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                        '✅ تم استيراد وقيد (${parsed.length}) طالب ومقرراتهم بنجاح!'),
+                    backgroundColor: PremiumColors.successEmerald,
+                  ),
+                );
+              }
+            },
+            icon: const Icon(Icons.check_circle_rounded, size: 18),
+            label: const Text('استيراد وحفظ الطلاب'),
+          ),
+        ],
+      ),
+    ),
+  ).whenComplete(() => textCtrl.dispose());
+}
+
+/// 5. نافذة إضافة أو تعديل بيانات طالب ومقرراته المسجلة
 void showFullStudentEditDialog({
   required BuildContext context,
   required List<CourseMetadata> allCourses,
@@ -1039,8 +815,7 @@ void showFullStudentEditDialog({
   required VoidCallback onSaved,
 }) {
   final isNew = studentToEdit == null;
-  final settings = DatabaseService.settings;
-  final activeDepts = settings.activeDepartments;
+  final activeDepts = DatabaseService.settings.activeDepartments;
 
   final idCtrl =
       TextEditingController(text: isNew ? '' : studentToEdit.id.toString());
@@ -1049,195 +824,173 @@ void showFullStudentEditDialog({
   final prevHoursCtrl = TextEditingController(
       text: isNew ? '0' : studentToEdit.previousEarnedHours.toString());
   final prevCgpaCtrl = TextEditingController(
-      text: isNew ? '2.500' : studentToEdit.previousCgpa.toStringAsFixed(3));
-  final probCountCtrl = TextEditingController(
-      text: isNew ? '0' : studentToEdit.consecutiveProbationCount.toString());
+      text: isNew ? '2.000' : studentToEdit.previousCgpa.toStringAsFixed(3));
 
-  String department = isNew
-      ? activeDepts.first.code
-      : (activeDepts.any((d) => d.code == studentToEdit.department)
-          ? studentToEdit.department
-          : activeDepts.first.code);
-  String status = isNew ? 'مستجد' : studentToEdit.status;
-  final Set<String> selectedCourses = isNew
-      ? allCourses
-          .where((c) => c.departments.contains(department))
-          .map((c) => c.name)
-          .toSet()
-      : studentToEdit.enrolledCourses.toSet();
+  String selectedDept = (!isNew &&
+          activeDepts.any((d) => d.code == studentToEdit.department))
+      ? studentToEdit.department
+      : activeDepts.first.code;
+  String selectedStatus = isNew ? 'مستجد' : studentToEdit.status;
+  final Set<String> selectedCourses =
+      isNew ? <String>{} : studentToEdit.enrolledCourses.toSet();
 
   showDialog(
     context: context,
     builder: (ctx) => StatefulBuilder(
       builder: (context, setModalState) {
-        int currentRegHours = 0;
-        for (final cName in selectedCourses) {
-          final found = allCourses.where((c) => c.name == cName);
-          if (found.isNotEmpty) currentRegHours += found.first.creditHours;
-        }
-
-        final prevHrs = int.tryParse(prevHoursCtrl.text.trim()) ?? 0;
-        final prevGpa = double.tryParse(prevCgpaCtrl.text.trim()) ?? 2.0;
-        final int maxAllowed = (prevHrs > 0 && prevGpa < 2.0)
-            ? 14
-            : ((prevHrs > 0 && prevGpa >= 3.0) ? 21 : 18);
-        final bool isOverload = currentRegHours > maxAllowed;
+        final int regHours = allCourses
+            .where((c) => selectedCourses.contains(c.name))
+            .fold<int>(0, (sum, c) => sum + c.creditHours);
 
         return AlertDialog(
           shape:
               RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-          title: Text(
-            isNew
-                ? 'قيد طالب جديد في الكنترول'
-                : 'تعديل سجل ومقررات الطالب [${studentToEdit.id}]',
-            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+          title: Row(
+            children: [
+              Icon(isNew ? Icons.person_add_rounded : Icons.edit_note_rounded,
+                  color: PremiumColors.csBlue, size: 25),
+              const SizedBox(width: 10),
+              Text(
+                isNew
+                    ? 'قيد طالب جديد'
+                    : 'تعديل سجل الطالب: ${studentToEdit.name}',
+                style:
+                    const TextStyle(fontWeight: FontWeight.bold, fontSize: 15.5),
+              ),
+            ],
           ),
           content: SizedBox(
             width: 640,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        flex: 2,
-                        child: TextFormField(
-                          controller: idCtrl,
-                          enabled: isNew,
-                          keyboardType: TextInputType.number,
-                          decoration: const InputDecoration(
-                              labelText: 'رقم الجلوس (ID) *'),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        flex: 4,
-                        child: TextFormField(
-                          controller: nameCtrl,
-                          decoration: const InputDecoration(
-                              labelText: 'اسم الطالب رباعي *'),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      if (settings.hasSpecialization) ...[
-                        Expanded(
-                          child: DropdownButtonFormField<String>(
-                            value: department,
-                            decoration:
-                                const InputDecoration(labelText: 'الشعبة'),
-                            items: activeDepts
-                                .map((d) => DropdownMenuItem(
-                                      value: d.code,
-                                      child: Text('${d.name} (${d.code})'),
-                                    ))
-                                .toList(),
-                            onChanged: (v) {
-                              if (v != null) {
-                                setModalState(() => department = v);
-                              }
-                            },
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                      ],
-                      Expanded(
-                        child: DropdownButtonFormField<String>(
-                          value: status,
-                          decoration:
-                              const InputDecoration(labelText: 'حالة القيد'),
-                          items: const [
-                            DropdownMenuItem(
-                                value: 'مستجد', child: Text('مستجد')),
-                            DropdownMenuItem(
-                                value: 'باقي للاعادة',
-                                child: Text('باقي للإعادة')),
-                          ],
-                          onChanged: (v) {
-                            if (v != null) setModalState(() => status = v);
-                          },
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextFormField(
-                          controller: prevHoursCtrl,
-                          keyboardType: TextInputType.number,
-                          onChanged: (_) => setModalState(() {}),
-                          decoration: const InputDecoration(
-                              labelText: 'الساعات المكتسبة السابقة'),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: TextFormField(
-                          controller: prevCgpaCtrl,
-                          keyboardType: const TextInputType.numberWithOptions(
-                              decimal: true),
-                          onChanged: (_) => setModalState(() {}),
-                          decoration: const InputDecoration(
-                              labelText: 'المعدل التراكمي السابق (CGPA)'),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: TextFormField(
-                          controller: probCountCtrl,
-                          keyboardType: TextInputType.number,
-                          decoration: const InputDecoration(
-                              labelText: 'الإنذارات المتتالية'),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 12, vertical: 8),
-                    decoration: BoxDecoration(
-                      color: isOverload
-                          ? PremiumColors.dangerRuby.withOpacity(0.14)
-                          : PremiumColors.isTeal.withOpacity(0.12),
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(
-                        color: isOverload
-                            ? PremiumColors.dangerRuby
-                            : PremiumColors.isTeal,
+            height: 480,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      flex: 2,
+                      child: TextFormField(
+                        controller: idCtrl,
+                        enabled: isNew,
+                        keyboardType: TextInputType.number,
+                        decoration:
+                            const InputDecoration(labelText: 'رقم الجلوس *'),
                       ),
                     ),
-                    child: Text(
-                      'الساعات المسجلة: $currentRegHours ساعة (الحد الأقصى المسموح: $maxAllowed ساعة)',
+                    const SizedBox(width: 10),
+                    Expanded(
+                      flex: 4,
+                      child: TextFormField(
+                        controller: nameCtrl,
+                        decoration: const InputDecoration(
+                            labelText: 'اسم الطالب رباعي *'),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: DropdownButtonFormField<String>(
+                        value: selectedDept,
+                        decoration: const InputDecoration(labelText: 'الشعبة'),
+                        items: activeDepts
+                            .map((d) => DropdownMenuItem(
+                                value: d.code,
+                                child: Text('${d.name} (${d.code})')))
+                            .toList(),
+                        onChanged: (v) {
+                          if (v != null) setModalState(() => selectedDept = v);
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: DropdownButtonFormField<String>(
+                        value: selectedStatus,
+                        decoration:
+                            const InputDecoration(labelText: 'حالة القيد'),
+                        items: const [
+                          DropdownMenuItem(
+                              value: 'مستجد', child: Text('مستجد')),
+                          DropdownMenuItem(
+                              value: 'باقي للاعادة',
+                              child: Text('باقي للإعادة')),
+                        ],
+                        onChanged: (v) {
+                          if (v != null) {
+                            setModalState(() => selectedStatus = v);
+                          }
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextFormField(
+                        controller: prevHoursCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                            labelText: 'ساعات مكتسبة سابقة'),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextFormField(
+                        controller: prevCgpaCtrl,
+                        keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true),
+                        decoration:
+                            const InputDecoration(labelText: 'CGPA السابق'),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text(
+                      'المقررات المسجلة للطالب هذا الفصل:',
                       style: TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 12,
-                        color: isOverload
-                            ? PremiumColors.dangerRuby
-                            : PremiumColors.isTeal,
+                          fontWeight: FontWeight.bold, fontSize: 12.5),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: PremiumColors.csBlue.withOpacity(0.15),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        'الساعات المسجلة: $regHours ساعة (${selectedCourses.length} مقرر)',
+                        style: const TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 12,
+                            color: PremiumColors.csBlue),
                       ),
                     ),
-                  ),
-                  const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: allCourses.map((c) {
-                      final isSel = selectedCourses.contains(c.name);
-                      return FilterChip(
-                        label: Text('${c.code} - ${c.name} (${c.creditHours}س)',
-                            style: const TextStyle(fontSize: 11.5)),
-                        selected: isSel,
-                        onSelected: (val) {
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Expanded(
+                  child: ListView.builder(
+                    itemCount: allCourses.length,
+                    itemBuilder: (context, i) {
+                      final c = allCourses[i];
+                      final checked = selectedCourses.contains(c.name);
+                      return CheckboxListTile(
+                        dense: true,
+                        value: checked,
+                        title: Text('${c.code} — ${c.name}',
+                            style: const TextStyle(
+                                fontWeight: FontWeight.bold, fontSize: 12)),
+                        subtitle: Text(
+                            '${c.creditHours} ساعات • ${c.instructor}',
+                            style: const TextStyle(fontSize: 11)),
+                        onChanged: (v) {
                           setModalState(() {
-                            if (val) {
+                            if (v == true) {
                               selectedCourses.add(c.name);
                             } else {
                               selectedCourses.remove(c.name);
@@ -1245,10 +998,10 @@ void showFullStudentEditDialog({
                           });
                         },
                       );
-                    }).toList(),
+                    },
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
           actions: [
@@ -1273,23 +1026,26 @@ void showFullStudentEditDialog({
                   backgroundColor: PremiumColors.successEmerald),
               onPressed: () {
                 final sid = int.tryParse(idCtrl.text.trim());
-                final sName = nameCtrl.text.trim();
-                if (sid == null || sName.isEmpty) return;
+                final sname = nameCtrl.text.trim();
+                if (sid == null || sname.isEmpty) return;
 
+                final levelAr = DatabaseService.settings.levelNameAr;
                 final rec = StudentRecord(
                   id: sid,
-                  name: sName,
-                  department: department,
-                  status: status,
-                  levelLabel: status == 'مستجد'
-                      ? '${settings.levelNameAr} $department'
-                      : '${settings.levelNameAr} باقي $department',
-                  previousEarnedHours: prevHrs,
-                  previousCgpa: prevGpa,
-                  registeredHours: currentRegHours,
+                  name: sname,
+                  department: selectedDept,
+                  status: selectedStatus,
+                  levelLabel: selectedStatus == 'مستجد'
+                      ? '$levelAr $selectedDept'
+                      : '$levelAr باقي $selectedDept',
+                  previousEarnedHours:
+                      int.tryParse(prevHoursCtrl.text.trim()) ?? 0,
+                  previousCgpa:
+                      double.tryParse(prevCgpaCtrl.text.trim()) ?? 2.0,
+                  registeredHours: regHours,
                   enrolledCourses: selectedCourses.toList(),
                   consecutiveProbationCount:
-                      int.tryParse(probCountCtrl.text.trim()) ?? 0,
+                      studentToEdit?.consecutiveProbationCount ?? 0,
                 );
 
                 if (isNew) {
@@ -1300,97 +1056,139 @@ void showFullStudentEditDialog({
                 onSaved();
                 Navigator.pop(ctx);
               },
-              icon: const Icon(Icons.save_rounded),
+              icon: const Icon(Icons.save_rounded, size: 18),
               label: const Text('حفظ بيانات الطالب'),
             ),
           ],
         );
       },
     ),
-  );
+  ).whenComplete(() {
+    idCtrl.dispose();
+    nameCtrl.dispose();
+    prevHoursCtrl.dispose();
+    prevCgpaCtrl.dispose();
+  });
 }
 
-/// 7. نافذة الاستيراد الجماعي للطلاب والمقررات من Excel
-void showFullBulkStudentsImportDialog({
+/// 6. نافذة الفاحص الذكي وتشميع النتيجة (Pre-Lock Anomaly Audit & Lock)
+void showPreLockAnomalyDialog({
   required BuildContext context,
-  required List<CourseMetadata> allCourses,
-  required VoidCallback onImported,
+  required bool isDark,
+  required VoidCallback onLockedSuccess,
 }) {
-  final textCtrl = TextEditingController();
-  bool replaceAll = false;
+  final anomalies = DatabaseService.runPreLockAnomalyAudit();
+  final actorCtrl =
+      TextEditingController(text: DatabaseService.settings.controlHeadName);
+  final notesCtrl =
+      TextEditingController(text: 'تمت المراجعة والاعتماد من لجنة الكنترول');
+  final pinCtrl = TextEditingController();
+  String? pinError;
 
   showDialog(
     context: context,
     builder: (ctx) => StatefulBuilder(
       builder: (context, setModalState) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-        title: const Text('الاستيراد الجماعي لقيد الطلاب والمقررات من Excel',
-            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15.5)),
+        title: const Row(
+          children: [
+            Icon(Icons.lock_rounded, color: PremiumColors.dangerRuby, size: 26),
+            SizedBox(width: 10),
+            Text(
+              'الفاحص الذكي وتشميع واعتماد النتيجة نهائياً',
+              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15.5),
+            ),
+          ],
+        ),
         content: SizedBox(
-          width: 620,
+          width: 680,
           child: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: () {
-                          final html = ReportService
-                              .buildStudentsImportTemplateExcelHtml(
-                            academicYear: DatabaseService.academicYear,
-                            semesterName: DatabaseService.semesterName,
-                          );
-                          ReportService.downloadDocument(
-                            content: html,
-                            fileName: 'نموذج_قيد_الطلاب_والمقررات.xls',
-                            mimeType: 'application/vnd.ms-excel',
-                          );
-                        },
-                        icon: const Icon(Icons.download_rounded, size: 17),
-                        label: const Text('1. تنزيل نموذج الإكسيل الفارغ'),
-                      ),
+                if (anomalies.isEmpty)
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: PremiumColors.successEmerald.withOpacity(0.14),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: PremiumColors.successEmerald),
                     ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: FilledButton.icon(
-                        style: FilledButton.styleFrom(
-                            backgroundColor: PremiumColors.isTeal),
-                        onPressed: () async {
-                          final content = await ReportService.pickFileContent();
-                          if (content != null && content.isNotEmpty) {
-                            textCtrl.text = content;
-                          }
-                        },
-                        icon: const Icon(Icons.file_open_rounded, size: 17),
-                        label: const Text('2. اختيار ملف الإكسيل (.xls)'),
-                      ),
+                    child: const Text(
+                      '✅ الفاحص الذكي: لم يتم رصد أي تضارب أو نقص في درجات الطلاب والأرقام السرية.',
+                      style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 12,
+                          color: PremiumColors.successEmerald),
                     ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: textCtrl,
-                  maxLines: 7,
-                  decoration: const InputDecoration(
-                    hintText:
-                        'أو انسخ الصفوف من Excel والصقها هنا مباشرة (Ctrl + V)...',
+                  )
+                else ...[
+                  Text(
+                    '⚠️ تنبيهات الفاحص الذكي قبل التشميع (${anomalies.length} ملاحظة):',
+                    style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 12.5,
+                        color: PremiumColors.goldBright),
                   ),
+                  const SizedBox(height: 6),
+                  SizedBox(
+                    height: 160,
+                    child: ListView.separated(
+                      itemCount: anomalies.length,
+                      separatorBuilder: (_, __) => const SizedBox(height: 6),
+                      itemBuilder: (context, i) {
+                        final a = anomalies[i];
+                        final col = a.severity == 'CRITICAL'
+                            ? PremiumColors.dangerRuby
+                            : PremiumColors.goldBright;
+                        return Container(
+                          padding: const EdgeInsets.all(8),
+                          decoration: BoxDecoration(
+                            color: col.withOpacity(0.1),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: col.withOpacity(0.5)),
+                          ),
+                          child: Text(
+                            '• ${a.title}: ${a.details}',
+                            style: const TextStyle(fontSize: 11.5),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: actorCtrl,
+                  decoration: const InputDecoration(
+                      labelText: 'اسم المسؤول عن الاعتماد والتشميع'),
                 ),
                 const SizedBox(height: 10),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  value: replaceAll,
-                  activeColor: PremiumColors.dangerRuby,
-                  title: const Text(
-                    'استبدال الدفعة الحالية بالكامل (Replace All)',
-                    style:
-                        TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
-                  ),
-                  onChanged: (v) => setModalState(() => replaceAll = v),
+                TextFormField(
+                  controller: notesCtrl,
+                  decoration:
+                      const InputDecoration(labelText: 'ملاحظات قرار التشميع'),
                 ),
+                const SizedBox(height: 10),
+                TextFormField(
+                  controller: pinCtrl,
+                  obscureText: true,
+                  decoration: const InputDecoration(
+                    labelText: 'الرمز السري لرئيس لجنة الكنترول *',
+                    prefixIcon: Icon(Icons.key_rounded),
+                  ),
+                ),
+                if (pinError != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    pinError!,
+                    style: const TextStyle(
+                        color: PremiumColors.dangerRuby,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 12),
+                  ),
+                ],
               ],
             ),
           ),
@@ -1402,198 +1200,313 @@ void showFullBulkStudentsImportDialog({
           ),
           FilledButton.icon(
             style: FilledButton.styleFrom(
-                backgroundColor: PremiumColors.successEmerald),
+                backgroundColor: PremiumColors.dangerRuby),
             onPressed: () {
-              final coursesCopy = List<CourseMetadata>.from(allCourses);
-              final parsed = ReportService.parseStudentsFromText(
-                rawText: textCtrl.text,
-                allCourses: coursesCopy,
+              final ok = DatabaseService.lockResult(
+                actor: actorCtrl.text,
+                pin: pinCtrl.text,
+                notes: notesCtrl.text,
               );
-              if (parsed.isNotEmpty) {
-                DatabaseService.importStudentsBatch(parsed,
-                    replaceAll: replaceAll);
-                onImported();
+              if (ok) {
                 Navigator.pop(ctx);
+                onLockedSuccess();
+              } else {
+                setModalState(() {
+                  pinError = '❌ الرمز السري لرئيس الكنترول غير صحيح!';
+                });
               }
             },
-            icon: const Icon(Icons.check_circle_rounded),
-            label: const Text('اعتماد واستيراد الطلاب'),
+            icon: const Icon(Icons.lock_rounded, size: 17),
+            label: const Text('تأكيد وتشميع النتيجة'),
           ),
         ],
       ),
     ),
+  ).whenComplete(() {
+    actorCtrl.dispose();
+    notesCtrl.dispose();
+    pinCtrl.dispose();
+  });
+}
+
+/// 7. نافذة مدقق متطلبات التخرج وإخلاء الطرف الأكاديمي (Graduation Audit)
+void showGraduationAuditDialog({
+  required BuildContext context,
+  required bool isDark,
+  required String departmentFilter,
+}) {
+  final results =
+      DatabaseService.runGraduationAudit(department: departmentFilter);
+  final eligibleCount = results.where((r) => r.isEligible).length;
+
+  showDialog(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      title: Row(
+        children: [
+          const Icon(Icons.school_rounded,
+              color: PremiumColors.successEmerald, size: 26),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              'تدقيق متطلبات التخرج وإخلاء الطرف ($departmentFilter)',
+              style:
+                  const TextStyle(fontWeight: FontWeight.bold, fontSize: 15.5),
+            ),
+          ),
+        ],
+      ),
+      content: SizedBox(
+        width: 760,
+        height: 460,
+        child: Column(
+          children: [
+            Row(
+              children: [
+                ControlDialogKpiChip(
+                  label: 'إجمالي الطلاب',
+                  value: '${results.length} طالب',
+                  color: PremiumColors.csBlue,
+                ),
+                const SizedBox(width: 8),
+                ControlDialogKpiChip(
+                  label: 'مؤهلون للتخرج',
+                  value: '$eligibleCount طالب',
+                  color: PremiumColors.successEmerald,
+                ),
+                const SizedBox(width: 8),
+                ControlDialogKpiChip(
+                  label: 'الساعات المطلوبة',
+                  value:
+                      '${DatabaseService.settings.requiredGraduationHours} س',
+                  color: PremiumColors.goldBright,
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Expanded(
+              child: ListView.separated(
+                itemCount: results.length,
+                separatorBuilder: (_, __) => const Divider(height: 6),
+                itemBuilder: (context, i) {
+                  final r = results[i];
+                  return ListTile(
+                    dense: true,
+                    leading: Icon(
+                      r.isEligible
+                          ? Icons.verified_rounded
+                          : Icons.pending_actions_rounded,
+                      color: r.isEligible
+                          ? PremiumColors.successEmerald
+                          : PremiumColors.dangerRuby,
+                    ),
+                    title: Text(
+                      '[${r.student.id}] ${r.student.name} (${r.student.department})',
+                      style: const TextStyle(
+                          fontWeight: FontWeight.bold, fontSize: 12.5),
+                    ),
+                    subtitle: Text(
+                      '${r.statusLabel} • المكتسب: ${r.totalEarnedHours}/${r.requiredHours} س',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: r.isEligible
+                            ? PremiumColors.successEmerald
+                            : PremiumColors.dangerRuby,
+                      ),
+                    ),
+                    trailing: Text(
+                      'CGPA: ${r.liveCgpa.toStringAsFixed(3)}',
+                      style: const TextStyle(fontWeight: FontWeight.w900),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx),
+          child: const Text('إغلاق'),
+        ),
+        OutlinedButton.icon(
+          onPressed: () {
+            final html = ReportService.buildGraduationAuditPrintHtml(
+              academicYear: DatabaseService.academicYear,
+              semesterName: DatabaseService.semesterName,
+              department: departmentFilter,
+            );
+            ReportService.printDocument(html);
+          },
+          icon: const Icon(Icons.print_rounded, size: 16),
+          label: const Text('طباعة كشف التخرج'),
+        ),
+        FilledButton.icon(
+          style: FilledButton.styleFrom(
+              backgroundColor: PremiumColors.successEmerald),
+          onPressed: () {
+            final html = ReportService.buildGraduationAuditExcelHtml(
+              academicYear: DatabaseService.academicYear,
+              semesterName: DatabaseService.semesterName,
+              department: departmentFilter,
+            );
+            ReportService.downloadDocument(
+              content: html,
+              fileName: 'كشف_تدقيق_التخرج_$departmentFilter.xls',
+              mimeType: 'application/vnd.ms-excel',
+            );
+          },
+          icon: const Icon(Icons.download_rounded, size: 16),
+          label: const Text('تصدير Excel'),
+        ),
+      ],
+    ),
   );
 }
 
-/// 8. الإدارة الكاملة للأرقام السرية وفك الشفرة
-void showFullSecretNumbersDialog({
+/// 8. نافذة بوابة أعضاء هيئة التدريس واستلام الدرجات المرسلة سحابياً
+void showDoctorPortalSubmissionsDialog({
   required BuildContext context,
-  required CourseMetadata course,
-  required List<StudentRecord> enrolledStudents,
-  required VoidCallback onUpdated,
+  required bool isDark,
+  required VoidCallback onMerged,
 }) {
-  final startCtrl = TextEditingController(text: '1001');
-  final secretScoresCtrl = TextEditingController();
-  bool randomize = true;
+  bool isLoading = true;
+  List<Map<String, dynamic>> submissions = [];
+  bool initialized = false;
 
   showDialog(
     context: context,
     builder: (ctx) => StatefulBuilder(
       builder: (context, setModalState) {
-        final hasSecrets = DatabaseService.hasSecretNumbers(course.name);
-        final gradesMap = DatabaseService.getGradesForCourse(course.name);
+        Future<void> loadSubmissions() async {
+          setModalState(() => isLoading = true);
+          final list = await SupabaseService.fetchPendingDoctorSubmissions();
+          setModalState(() {
+            submissions = list;
+            isLoading = false;
+          });
+        }
+
+        if (!initialized) {
+          initialized = true;
+          loadSubmissions();
+        }
 
         return AlertDialog(
           shape:
               RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-          title: Text(
-            'نظام الترقيم السري وفك الشفرة — ${course.name} (${course.code})',
-            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15.5),
+          title: Row(
+            children: [
+              const Icon(Icons.co_present_rounded,
+                  color: PremiumColors.isTeal, size: 26),
+              const SizedBox(width: 10),
+              const Expanded(
+                child: Text(
+                  'بوابة أعضاء هيئة التدريس — كشوف الدرجات المعلقة للاعتماد',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15.5),
+                ),
+              ),
+              OutlinedButton.icon(
+                onPressed: () {
+                  final html = SupabaseService.buildDoctorPortalHtml();
+                  ReportService.downloadDocument(
+                    content: html,
+                    fileName: 'بوابة_أعضاء_هيئة_التدريس_للرصد.html',
+                    mimeType: 'text/html',
+                  );
+                },
+                icon: const Icon(Icons.download_rounded, size: 15),
+                label: const Text('تنزيل بوابة الدكاترة',
+                    style: TextStyle(fontSize: 11.5)),
+              ),
+            ],
           ),
           content: SizedBox(
-            width: 660,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      SizedBox(
-                        width: 150,
-                        child: TextFormField(
-                          controller: startCtrl,
-                          keyboardType: TextInputType.number,
-                          decoration: const InputDecoration(
-                              labelText: 'بداية الترقيم السري'),
+            width: 720,
+            height: 400,
+            child: isLoading
+                ? const Center(child: CircularProgressIndicator())
+                : submissions.isEmpty
+                    ? const Center(
+                        child: Text(
+                          'لا توجد كشوف درجات مرسلة من أعضاء هيئة التدريس بانتظار المراجعة حالياً.',
+                          style: TextStyle(color: Colors.grey, fontSize: 13),
                         ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: CheckboxListTile(
-                          contentPadding: EdgeInsets.zero,
-                          value: randomize,
-                          title: const Text('توزيع عشوائي (موصى به)',
-                              style: TextStyle(fontSize: 12.5)),
-                          onChanged: (v) =>
-                              setModalState(() => randomize = v ?? true),
-                        ),
-                      ),
-                      FilledButton.icon(
-                        style: FilledButton.styleFrom(
-                            backgroundColor: const Color(0xFFB45309)),
-                        onPressed: () {
-                          DatabaseService.generateSecretNumbersForCourse(
-                            courseName: course.name,
-                            startingNumber:
-                                int.tryParse(startCtrl.text.trim()) ?? 1001,
-                            randomize: randomize,
+                      )
+                    : ListView.separated(
+                        itemCount: submissions.length,
+                        separatorBuilder: (_, __) => const SizedBox(height: 8),
+                        itemBuilder: (context, i) {
+                          final sub = submissions[i];
+                          final entries =
+                              (sub['entries'] as List?)?.length ?? 0;
+                          final isSecret =
+                              sub['grading_mode'] == 'SECRET_WRITTEN';
+
+                          return Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: isDark
+                                  ? const Color(0xFF152238)
+                                  : const Color(0xFFF8FAFC),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                  color: PremiumColors.isTeal.withOpacity(0.5)),
+                            ),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        '${sub['course_code']} — ${sub['course_name']}',
+                                        style: const TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                            fontSize: 13),
+                                      ),
+                                      Text(
+                                        'الدكتور: ${sub['instructor_name']} • النوع: ${isSecret ? "تحريري سري (60)" : "أعمال سنة (40)"} • العدد: $entries درجة',
+                                        style: const TextStyle(
+                                            fontSize: 11.5, color: Colors.grey),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                FilledButton.icon(
+                                  style: FilledButton.styleFrom(
+                                      backgroundColor:
+                                          PremiumColors.successEmerald),
+                                  onPressed: () async {
+                                    await SupabaseService
+                                        .approveAndMergeDoctorSubmission(sub);
+                                    onMerged();
+                                    await loadSubmissions();
+                                  },
+                                  icon: const Icon(Icons.check_rounded,
+                                      size: 16),
+                                  label: const Text('اعتماد ودمج'),
+                                ),
+                                const SizedBox(width: 6),
+                                IconButton(
+                                  tooltip: 'رفض الكشف',
+                                  icon: const Icon(Icons.close_rounded,
+                                      color: PremiumColors.dangerRuby),
+                                  onPressed: () async {
+                                    await SupabaseService
+                                        .rejectDoctorSubmission(
+                                            sub['id']?.toString() ?? '');
+                                    await loadSubmissions();
+                                  },
+                                ),
+                              ],
+                            ),
                           );
-                          setModalState(() {});
-                          onUpdated();
                         },
-                        icon: const Icon(Icons.shuffle_rounded, size: 17),
-                        label: Text(
-                            hasSecrets ? 'إعادة توليد الشفرة' : 'توليد الشفرة'),
                       ),
-                    ],
-                  ),
-                  const Divider(height: 22),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: hasSecrets
-                              ? () {
-                                  final html = ReportService
-                                      .buildSecretGradingSheetExcelHtml(
-                                    course: course,
-                                    enrolledStudents: enrolledStudents,
-                                    gradesMap: gradesMap,
-                                    academicYear: DatabaseService.academicYear,
-                                    semesterName: DatabaseService.semesterName,
-                                  );
-                                  ReportService.downloadDocument(
-                                    content: html,
-                                    fileName:
-                                        'كشف_الرصد_السري_للدكتور_${course.code}.xls',
-                                    mimeType: 'application/vnd.ms-excel',
-                                  );
-                                }
-                              : null,
-                          icon: const Icon(Icons.visibility_off_rounded,
-                              size: 17),
-                          label: const Text('كشف الرصد السري (بدون أسماء)'),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: FilledButton.icon(
-                          style: FilledButton.styleFrom(
-                              backgroundColor: PremiumColors.dangerRuby),
-                          onPressed: hasSecrets
-                              ? () {
-                                  final html = ReportService
-                                      .buildSecretDecryptionKeyExcelHtml(
-                                    course: course,
-                                    enrolledStudents: enrolledStudents,
-                                    gradesMap: gradesMap,
-                                    academicYear: DatabaseService.academicYear,
-                                    semesterName: DatabaseService.semesterName,
-                                  );
-                                  ReportService.downloadDocument(
-                                    content: html,
-                                    fileName:
-                                        'سري_جدا_مفتاح_فك_الشفرة_${course.code}.xls',
-                                    mimeType: 'application/vnd.ms-excel',
-                                  );
-                                }
-                              : null,
-                          icon: const Icon(Icons.lock_person_rounded, size: 17),
-                          label: const Text('مفتاح فك الشفرة (خاص بالكنترول)'),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const Divider(height: 22),
-                  TextField(
-                    controller: secretScoresCtrl,
-                    maxLines: 5,
-                    decoration: const InputDecoration(
-                      hintText:
-                          'الصق عمودي [الرقم السري] و [الدرجة من 60] من Excel هنا...',
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  FilledButton.icon(
-                    style: FilledButton.styleFrom(
-                        backgroundColor: PremiumColors.successEmerald),
-                    onPressed: hasSecrets
-                        ? () {
-                            final parsed = ReportService.parseSecretGradesText(
-                                secretScoresCtrl.text);
-                            final matched =
-                                DatabaseService.applySecretGradesBatch(
-                              courseName: course.name,
-                              secretToScoreMap: parsed,
-                            );
-                            onUpdated();
-                            Navigator.pop(ctx);
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                    '🔓 تم فك شفرة ورصد درجات التحريري لعدد ($matched) طالب بنجاح!'),
-                                backgroundColor: PremiumColors.successEmerald,
-                              ),
-                            );
-                          }
-                        : null,
-                    icon: const Icon(Icons.lock_open_rounded),
-                    label: const Text('فك الشفرة وترحيل الدرجات لأرقام الجلوس'),
-                  ),
-                ],
-              ),
-            ),
           ),
           actions: [
             TextButton(
@@ -1607,7 +1520,7 @@ void showFullSecretNumbersDialog({
   );
 }
 
-/// 9. نافذة المزامنة السحابية الحية ونشر النتائج للطلاب (Supabase Manager)
+/// 9. نافذة إعدادات المزامنة السحابية الحية ونشر النتائج للطلاب (Supabase)
 void showFullSupabaseSyncDialog({
   required BuildContext context,
   required VoidCallback onStateUpdated,
@@ -1627,8 +1540,10 @@ void showFullSupabaseSyncDialog({
           title: Row(
             children: [
               Icon(
-                connected ? Icons.bolt_rounded : Icons.cloud_sync_rounded,
-                color: connected ? const Color(0xFF10B981) : Colors.amber,
+                Icons.bolt_rounded,
+                color: connected
+                    ? PremiumColors.successEmerald
+                    : PremiumColors.goldBright,
                 size: 26,
               ),
               const SizedBox(width: 10),
@@ -1648,12 +1563,12 @@ void showFullSupabaseSyncDialog({
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Container(
-                    padding: const EdgeInsets.all(10),
+                    padding: const EdgeInsets.all(11),
                     decoration: BoxDecoration(
                       color: (connected
                               ? PremiumColors.successEmerald
                               : Colors.amber)
-                          .withOpacity(0.14),
+                          .withValues(alpha: 0.14),
                       borderRadius: BorderRadius.circular(10),
                       border: Border.all(
                         color: connected
@@ -1663,8 +1578,8 @@ void showFullSupabaseSyncDialog({
                     ),
                     child: Text(
                       connected
-                          ? '✅ متصل بالسيرفر السحابي | آخر مزامنة: ${SupabaseService.lastSyncTimestamp ?? "الآن"}'
-                          : '⚠️ غير متصل بالسيرفر السحابي حالياً (يعمل أوفلاين محلياً)',
+                          ? '✅ متصل بالسيرفر السحابي | آخر مزامنة: ${SupabaseService.lastSyncTimestamp ?? "متزامن"}'
+                          : '⚠️ غير متصل بالسيرفر السحابي حالياً — التعديلات تُحفظ محلياً وتُرفع تلقائياً فور عودة الإنترنت.',
                       style: const TextStyle(
                           fontWeight: FontWeight.bold, fontSize: 12),
                     ),
@@ -1689,7 +1604,7 @@ void showFullSupabaseSyncDialog({
                     decoration: const InputDecoration(
                         labelText: 'Supabase Anon Public Key'),
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 14),
                   Wrap(
                     spacing: 8,
                     runSpacing: 8,
@@ -1712,26 +1627,26 @@ void showFullSupabaseSyncDialog({
                         label: const Text('حفظ والاتصال بالسيرفر'),
                       ),
                       FilledButton.tonalIcon(
-                        onPressed: (!connected || isBusy)
-                            ? null
-                            : () async {
+                        onPressed: (connected && !isBusy)
+                            ? () async {
                                 setModalState(() => isBusy = true);
                                 await SupabaseService.pushActiveControlState();
                                 setModalState(() => isBusy = false);
                                 onStateUpdated();
-                              },
+                              }
+                            : null,
                         icon: const Icon(Icons.cloud_upload_rounded, size: 17),
                         label: const Text('رفع ومزامنة الآن'),
                       ),
                       FilledButton.tonalIcon(
-                        onPressed: (!connected || isBusy)
-                            ? null
-                            : () async {
+                        onPressed: (connected && !isBusy)
+                            ? () async {
                                 setModalState(() => isBusy = true);
                                 await SupabaseService.pullActiveControlState();
                                 setModalState(() => isBusy = false);
                                 onStateUpdated();
-                              },
+                              }
+                            : null,
                         icon:
                             const Icon(Icons.cloud_download_rounded, size: 17),
                         label: const Text('سحب من السحابة'),
@@ -1739,14 +1654,12 @@ void showFullSupabaseSyncDialog({
                       FilledButton.icon(
                         style: FilledButton.styleFrom(
                             backgroundColor: PremiumColors.csBlue),
-                        onPressed: (!connected || isBusy)
-                            ? null
-                            : () async {
+                        onPressed: (connected && !isBusy)
+                            ? () async {
                                 setModalState(() => isBusy = true);
                                 final res = await SupabaseService
                                     .publishResultsToCloud();
                                 setModalState(() => isBusy = false);
-                                onStateUpdated();
                                 if (context.mounted) {
                                   ScaffoldMessenger.of(context).showSnackBar(
                                     SnackBar(
@@ -1757,7 +1670,8 @@ void showFullSupabaseSyncDialog({
                                     ),
                                   );
                                 }
-                              },
+                              }
+                            : null,
                         icon: const Icon(Icons.public_rounded, size: 17),
                         label: const Text('نشر النتيجة للطلاب'),
                       ),
@@ -1767,7 +1681,8 @@ void showFullSupabaseSyncDialog({
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
                     value: SupabaseService.autoSyncEnabled,
-                    title: const Text('المزامنة التلقائية في الخلفية عند التعديل',
+                    title: const Text(
+                        'المزامنة التلقائية في الخلفية عند التعديل',
                         style: TextStyle(fontSize: 12.5)),
                     onChanged: (v) async {
                       await SupabaseService.setAutoSync(v);
@@ -1785,6 +1700,7 @@ void showFullSupabaseSyncDialog({
                       setModalState(() {});
                     },
                   ),
+                  const SizedBox(height: 8),
                   OutlinedButton.icon(
                     onPressed: () {
                       Clipboard.setData(const ClipboardData(
@@ -1792,7 +1708,7 @@ void showFullSupabaseSyncDialog({
                       ScaffoldMessenger.of(context).showSnackBar(
                         const SnackBar(
                           content: Text(
-                              '📋 تم نسخ كود SQL المحدث إلى الحافظة! الصقه في SQL Editor داخل Supabase.'),
+                              '📋 تم نسخ كود SQL بنجاح! الصقه في SQL Editor داخل مشروع Supabase.'),
                         ),
                       );
                     },
@@ -1813,5 +1729,229 @@ void showFullSupabaseSyncDialog({
         );
       },
     ),
-  );
+  ).whenComplete(() {
+    urlCtrl.dispose();
+    keyCtrl.dispose();
+  });
+}
+
+/// 10. نافذة الرفع التلقائي والمزامنة السحابية مع Google Drive مباشرة
+void showGoogleDriveSyncDialog({
+  required BuildContext context,
+  required bool isDark,
+  VoidCallback? onStatusChanged,
+}) {
+  final clientIdCtrl = TextEditingController(text: GoogleDriveService.clientId);
+  final clientSecretCtrl =
+      TextEditingController(text: GoogleDriveService.clientSecret);
+  final folderCtrl =
+      TextEditingController(text: GoogleDriveService.targetFolderName);
+  bool isBusy = false;
+
+  showDialog(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (context, setModalState) {
+        final connected = GoogleDriveService.isConnected;
+        return AlertDialog(
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+          title: Row(
+            children: [
+              Icon(
+                Icons.add_to_drive_rounded,
+                color: connected
+                    ? PremiumColors.successEmerald
+                    : PremiumColors.csBlue,
+                size: 26,
+              ),
+              const SizedBox(width: 10),
+              const Expanded(
+                child: Text(
+                  'النسخ الاحتياطي والرفع التلقائي المباشر على Google Drive',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15.5),
+                ),
+              ),
+            ],
+          ),
+          content: SizedBox(
+            width: 620,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(11),
+                    decoration: BoxDecoration(
+                      color: (connected
+                              ? PremiumColors.successEmerald
+                              : PremiumColors.csBlue)
+                          .withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: connected
+                            ? PremiumColors.successEmerald
+                            : PremiumColors.csBlue,
+                      ),
+                    ),
+                    child: Text(
+                      connected
+                          ? '✅ متصل تلقائياً بحساب: ${GoogleDriveService.userEmail} | آخر رفع: ${GoogleDriveService.lastSyncTimestamp ?? "جاهز للرفع"}'
+                          : 'ℹ️ سجّل الدخول بحساب Google مرة واحدة فقط، وسيقوم البرنامج برفع النسخة الاحتياطية مباشرة إلى مجلدك في Google Drive بدون سحب وإفلات.',
+                      style: const TextStyle(
+                          fontWeight: FontWeight.bold, fontSize: 12),
+                    ),
+                  ),
+                  if (GoogleDriveService.lastError != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      GoogleDriveService.lastError!,
+                      style: const TextStyle(
+                          color: PremiumColors.dangerRuby, fontSize: 11.5),
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: folderCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'اسم المجلد داخل Google Drive',
+                      prefixIcon: Icon(Icons.folder_shared_rounded),
+                    ),
+                    onChanged: (v) => GoogleDriveService.setFolderName(v),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        flex: 3,
+                        child: TextFormField(
+                          controller: clientIdCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'Google OAuth Client ID (Desktop / Web)',
+                            hintText: 'xxxx.apps.googleusercontent.com',
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        flex: 2,
+                        child: TextFormField(
+                          controller: clientSecretCtrl,
+                          obscureText: true,
+                          decoration: const InputDecoration(
+                            labelText: 'Client Secret (اختياري لـ Desktop)',
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                            backgroundColor: PremiumColors.successEmerald),
+                        onPressed: isBusy
+                            ? null
+                            : () async {
+                                setModalState(() => isBusy = true);
+                                await GoogleDriveService.setFolderName(
+                                    folderCtrl.text);
+                                final ok = await GoogleDriveService.signIn(
+                                  customClientId: clientIdCtrl.text,
+                                  customClientSecret: clientSecretCtrl.text,
+                                );
+                                if (ok) {
+                                  final jsonStr =
+                                      DatabaseService.getBackupJsonString(
+                                    DatabaseService.academicYear,
+                                    DatabaseService.semesterName,
+                                  );
+                                  await GoogleDriveService.uploadBackupToDrive(
+                                    jsonContent: jsonStr,
+                                    academicYear: DatabaseService.academicYear,
+                                    semesterName: DatabaseService.semesterName,
+                                    customFolderName: folderCtrl.text,
+                                  );
+                                }
+                                setModalState(() => isBusy = false);
+                                onStatusChanged?.call();
+                              },
+                        icon: Icon(
+                          isBusy
+                              ? Icons.hourglass_top_rounded
+                              : Icons.cloud_upload_rounded,
+                          size: 17,
+                        ),
+                        label: Text(connected
+                            ? 'رفع نسخة تلقائياً على Drive الآن'
+                            : 'ربط حساب Google ورفع النسخة تلقائياً'),
+                      ),
+                      if (connected)
+                        OutlinedButton.icon(
+                          onPressed: isBusy
+                              ? null
+                              : () async {
+                                  await GoogleDriveService.signOut();
+                                  setModalState(() {});
+                                  onStatusChanged?.call();
+                                },
+                          icon: const Icon(Icons.logout_rounded, size: 16),
+                          label: const Text('فصل الحساب'),
+                        ),
+                      OutlinedButton.icon(
+                        onPressed: () {
+                          DatabaseService.exportDatabaseBackup(
+                            DatabaseService.academicYear,
+                            DatabaseService.semesterName,
+                          );
+                          GoogleDriveService.openGoogleDriveInBrowser(
+                              searchFolder: folderCtrl.text);
+                        },
+                        icon: const Icon(Icons.open_in_browser_rounded,
+                            size: 16),
+                        label: const Text('فتح مجلد Drive في المتصفح'),
+                      ),
+                    ],
+                  ),
+                  const Divider(height: 20),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    value: GoogleDriveService.autoSyncEnabled,
+                    title: const Text(
+                      'رفع تلقائي في الخلفية إلى Google Drive عند كل تعديل',
+                      style:
+                          TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold),
+                    ),
+                    subtitle: const Text(
+                      'يقوم برفع نسخة JSON محدثة تلقائياً بعد 10 ثوانٍ من أي رصد أو تعديل دون تدخل منك.',
+                      style: TextStyle(fontSize: 11, color: Colors.grey),
+                    ),
+                    onChanged: (v) async {
+                      await GoogleDriveService.setAutoSync(v);
+                      setModalState(() {});
+                      onStatusChanged?.call();
+                    },
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('إغلاق'),
+            ),
+          ],
+        );
+      },
+    ),
+  ).whenComplete(() {
+    clientIdCtrl.dispose();
+    clientSecretCtrl.dispose();
+    folderCtrl.dispose();
+  });
 }

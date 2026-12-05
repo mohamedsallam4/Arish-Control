@@ -32,6 +32,14 @@ class _InstitutionSettingsScreenState extends State<InstitutionSettingsScreen> {
   late String _selectedSemester;
   late TextEditingController _gradHoursCtrl;
   late TextEditingController _gradCgpaCtrl;
+  late TextEditingController _writtenThresholdCtrl;
+  late TextEditingController _minPassTotalCtrl;
+  late TextEditingController _probationCgpaCtrl;
+  late TextEditingController _honorCgpaCtrl;
+  late TextEditingController _maxHrsProbCtrl;
+  late TextEditingController _maxHrsRegCtrl;
+  late TextEditingController _maxHrsHonorCtrl;
+  late List<GradeScaleBand> _gradingScale;
   late int _levelNumber;
   late bool _hasSpecialization;
 
@@ -84,6 +92,22 @@ class _InstitutionSettingsScreenState extends State<InstitutionSettingsScreen> {
         TextEditingController(text: s.requiredGraduationHours.toString());
     _gradCgpaCtrl =
         TextEditingController(text: s.minGraduationCgpa.toStringAsFixed(2));
+    _writtenThresholdCtrl =
+        TextEditingController(text: s.writtenPassThreshold.toStringAsFixed(0));
+    _minPassTotalCtrl =
+        TextEditingController(text: s.minCoursePassTotal.toStringAsFixed(0));
+    _probationCgpaCtrl = TextEditingController(
+        text: s.probationCgpaThreshold.toStringAsFixed(2));
+    _honorCgpaCtrl =
+        TextEditingController(text: s.honorCgpaThreshold.toStringAsFixed(2));
+    _maxHrsProbCtrl =
+        TextEditingController(text: s.maxHoursProbation.toString());
+    _maxHrsRegCtrl = TextEditingController(text: s.maxHoursRegular.toString());
+    _maxHrsHonorCtrl = TextEditingController(text: s.maxHoursHonor.toString());
+    _gradingScale = s.gradingScale
+        .map((g) => GradeScaleBand(
+            letter: g.letter, minScore: g.minScore, points: g.points))
+        .toList();
     _levelNumber = s.levelNumber;
     _hasSpecialization = s.hasSpecialization;
 
@@ -130,6 +154,13 @@ class _InstitutionSettingsScreenState extends State<InstitutionSettingsScreen> {
     _academicYearCtrl.dispose();
     _gradHoursCtrl.dispose();
     _gradCgpaCtrl.dispose();
+    _writtenThresholdCtrl.dispose();
+    _minPassTotalCtrl.dispose();
+    _probationCgpaCtrl.dispose();
+    _honorCgpaCtrl.dispose();
+    _maxHrsProbCtrl.dispose();
+    _maxHrsRegCtrl.dispose();
+    _maxHrsHonorCtrl.dispose();
     _presidentCtrl.dispose();
     _deanCtrl.dispose();
     _viceDeanCtrl.dispose();
@@ -355,6 +386,18 @@ class _InstitutionSettingsScreenState extends State<InstitutionSettingsScreen> {
           int.tryParse(_gradHoursCtrl.text.trim()) ?? 144,
       minGraduationCgpa:
           double.tryParse(_gradCgpaCtrl.text.trim()) ?? 2.0,
+      writtenPassThreshold:
+          double.tryParse(_writtenThresholdCtrl.text.trim()) ?? 18.0,
+      minCoursePassTotal:
+          double.tryParse(_minPassTotalCtrl.text.trim()) ?? 60.0,
+      probationCgpaThreshold:
+          double.tryParse(_probationCgpaCtrl.text.trim()) ?? 2.0,
+      honorCgpaThreshold:
+          double.tryParse(_honorCgpaCtrl.text.trim()) ?? 3.0,
+      maxHoursProbation: int.tryParse(_maxHrsProbCtrl.text.trim()) ?? 14,
+      maxHoursRegular: int.tryParse(_maxHrsRegCtrl.text.trim()) ?? 18,
+      maxHoursHonor: int.tryParse(_maxHrsHonorCtrl.text.trim()) ?? 21,
+      gradingScale: _gradingScale,
       departments: _departments,
       examHalls: _examHalls,
       presidentName: _presidentCtrl.text.trim(),
@@ -574,56 +617,117 @@ class _InstitutionSettingsScreenState extends State<InstitutionSettingsScreen> {
                       ),
                       const SizedBox(height: 12),
                       Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Expanded(
-                            flex: 2,
-                            child: TextFormField(
-                              controller: _levelNameCtrl,
-                              decoration: const InputDecoration(
-                                  labelText: 'مسمى الفرقة / المستوى الدراسي'),
-                            ),
+                          const Text(
+                            'جدول معادلة التقديرات والنقاط (GPA Points Scale — اضغط للتعديل):',
+                            style: TextStyle(
+                                fontWeight: FontWeight.bold, fontSize: 12.5),
                           ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            flex: 1,
-                            child: DropdownButtonFormField<int>(
-                              value: _levelNumber.clamp(1, 5),
-                              decoration: const InputDecoration(
-                                  labelText: 'رقم الفرقة'),
-                              items: [1, 2, 3, 4, 5]
-                                  .map((n) => DropdownMenuItem(
-                                        value: n,
-                                        child: Text('الفرقة ($n)'),
-                                      ))
-                                  .toList(),
-                              onChanged: (v) {
-                                if (v != null) {
-                                  setState(() => _levelNumber = v);
-                                }
-                              },
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            flex: 1,
-                            child: TextFormField(
-                              controller: _gradHoursCtrl,
-                              keyboardType: TextInputType.number,
-                              decoration: const InputDecoration(
-                                  labelText: 'ساعات التخرج المطلوبة'),
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            flex: 1,
-                            child: TextFormField(
-                              controller: _gradCgpaCtrl,
-                              keyboardType:
-                                  const TextInputType.numberWithOptions(
-                                      decimal: true),
-                              decoration: const InputDecoration(
-                                  labelText: 'الحد الأدنى CGPA للتخرج'),
-                            ),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              OutlinedButton.icon(
+                                onPressed: () {
+                                  final letterCtrl = TextEditingController();
+                                  final minCtrl = TextEditingController();
+                                  final ptsCtrl = TextEditingController();
+                                  showDialog(
+                                    context: context,
+                                    builder: (dCtx) => AlertDialog(
+                                      title: const Text(
+                                          'إضافة شريحة تقدير ونقاط جديدة',
+                                          style: TextStyle(
+                                              fontWeight: FontWeight.bold,
+                                              fontSize: 15)),
+                                      content: SizedBox(
+                                        width: 360,
+                                        child: Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            TextField(
+                                              controller: letterCtrl,
+                                              decoration: const InputDecoration(
+                                                  labelText:
+                                                      'رمز التقدير (مثال: A* أو D-)'),
+                                            ),
+                                            const SizedBox(height: 10),
+                                            TextField(
+                                              controller: minCtrl,
+                                              keyboardType:
+                                                  TextInputType.number,
+                                              decoration: const InputDecoration(
+                                                  labelText:
+                                                      'الحد الأدنى للدرجة (من 100)'),
+                                            ),
+                                            const SizedBox(height: 10),
+                                            TextField(
+                                              controller: ptsCtrl,
+                                              keyboardType: const TextInputType
+                                                  .numberWithOptions(
+                                                  decimal: true),
+                                              decoration: const InputDecoration(
+                                                  labelText:
+                                                      'عدد النقاط (مثال: 4.0 أو 0.7)'),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      actions: [
+                                        TextButton(
+                                          onPressed: () =>
+                                              Navigator.pop(dCtx),
+                                          child: const Text('إلغاء'),
+                                        ),
+                                        FilledButton(
+                                          onPressed: () {
+                                            final l = letterCtrl.text.trim();
+                                            final m = double.tryParse(
+                                                minCtrl.text.trim());
+                                            final p = double.tryParse(
+                                                ptsCtrl.text.trim());
+                                            if (l.isNotEmpty &&
+                                                m != null &&
+                                                p != null) {
+                                              setState(() {
+                                                _gradingScale.removeWhere(
+                                                    (g) => g.letter == l);
+                                                _gradingScale.add(
+                                                    GradeScaleBand(
+                                                        letter: l,
+                                                        minScore: m,
+                                                        points: p));
+                                                _gradingScale.sort((a, b) => b
+                                                    .minScore
+                                                    .compareTo(a.minScore));
+                                              });
+                                            }
+                                            Navigator.pop(dCtx);
+                                          },
+                                          child: const Text('إضافة الشريحة'),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                },
+                                icon: const Icon(Icons.add_rounded, size: 16),
+                                label: const Text('إضافة شريحة تقدير',
+                                    style: TextStyle(fontSize: 11.5)),
+                              ),
+                              const SizedBox(width: 8),
+                              TextButton.icon(
+                                onPressed: () {
+                                  setState(() {
+                                    _gradingScale =
+                                        GradeScaleBand.defaultScale();
+                                  });
+                                },
+                                icon:
+                                    const Icon(Icons.restore_rounded, size: 16),
+                                label: const Text('استعادة الافتراضي',
+                                    style: TextStyle(fontSize: 11.5)),
+                              ),
+                            ],
                           ),
                         ],
                       ),
@@ -769,74 +873,173 @@ class _InstitutionSettingsScreenState extends State<InstitutionSettingsScreen> {
                       const SizedBox(height: 22),
 
                       _buildSectionHeader(
-                          Icons.admin_panel_settings_rounded,
-                          '5. حسابات الدخول والصلاحيات الأمنية (مشفرة بخوارزمية SHA-256)',
-                          PremiumColors.dangerRuby),
+                          Icons.calculate_rounded,
+                          '5. القواعد الأساسية للساعات المعتمدة ومعادلات حساب النقاط والـ GPA / CGPA',
+                          const Color(0xFF7C3AED)),
                       const SizedBox(height: 12),
-                      TextFormField(
-                        controller: _profileTitleCtrl,
-                        decoration: const InputDecoration(
-                            labelText: 'مسمى الكنترول في شاشة الدخول'),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextFormField(
+                              controller: _writtenThresholdCtrl,
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                      decimal: true),
+                              decoration: const InputDecoration(
+                                  labelText: 'عتبة النجاح في التحريري (من 60)'),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: TextFormField(
+                              controller: _minPassTotalCtrl,
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                      decimal: true),
+                              decoration: const InputDecoration(
+                                  labelText: 'الحد الأدنى للنجاح بالمادة (من 100)'),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: TextFormField(
+                              controller: _probationCgpaCtrl,
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                      decimal: true),
+                              decoration: const InputDecoration(
+                                  labelText: 'حد الإنذار الأكاديمي (CGPA <)'),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: TextFormField(
+                              controller: _honorCgpaCtrl,
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                      decimal: true),
+                              decoration: const InputDecoration(
+                                  labelText: 'حد مرتبة الشرف (CGPA ≥)'),
+                            ),
+                          ),
+                        ],
                       ),
                       const SizedBox(height: 10),
                       Row(
                         children: [
                           Expanded(
                             child: TextFormField(
-                              controller: _headUserCtrl,
+                              controller: _maxHrsProbCtrl,
+                              keyboardType: TextInputType.number,
                               decoration: const InputDecoration(
-                                  labelText: 'مستخدم رئيس الكنترول'),
+                                  labelText: 'العبء الأقصى للمنذر أكاديمياً (ساعة)'),
                             ),
                           ),
-                          const SizedBox(width: 8),
+                          const SizedBox(width: 10),
                           Expanded(
                             child: TextFormField(
-                              controller: _headPinCtrl,
-                              obscureText: true,
+                              controller: _maxHrsRegCtrl,
+                              keyboardType: TextInputType.number,
                               decoration: const InputDecoration(
-                                labelText: 'رمز جديد لرئيس الكنترول',
-                                hintText: 'اتركه فارغاً للإبقاء على الحالي',
+                                  labelText: 'العبء القياسي للطالب المنتظم (ساعة)'),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: TextFormField(
+                              controller: _maxHrsHonorCtrl,
+                              keyboardType: TextInputType.number,
+                              decoration: const InputDecoration(
+                                  labelText: 'العبء الأقصى للمتفوق (ساعة)'),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      const Text(
+                        'جدول معادلة التقديرات والنقاط (GPA Points Scale — اضغط للتعديل):',
+                        style: TextStyle(
+                            fontWeight: FontWeight.bold, fontSize: 12.5),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (int i = 0; i < _gradingScale.length; i++)
+                            Container(
+                              width: 175,
+                              padding: const EdgeInsets.all(8),
+                              decoration: BoxDecoration(
+                                color: widget.isDark
+                                    ? const Color(0xFF0B1324)
+                                    : const Color(0xFFF8FAFC),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: const Color(0xFF7C3AED)
+                                      .withOpacity(0.4),
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  SizedBox(
+                                    width: 34,
+                                    child: Text(
+                                      _gradingScale[i].letter,
+                                      textAlign: TextAlign.center,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w900,
+                                        color: Color(0xFF7C3AED),
+                                        fontSize: 13,
+                                      ),
+                                    ),
+                                  ),
+                                  Expanded(
+                                    child: TextFormField(
+                                      initialValue: _gradingScale[i]
+                                          .minScore
+                                          .toStringAsFixed(0),
+                                      keyboardType: TextInputType.number,
+                                      textAlign: TextAlign.center,
+                                      decoration: const InputDecoration(
+                                        labelText: 'من%',
+                                        contentPadding: EdgeInsets.symmetric(
+                                            horizontal: 4, vertical: 4),
+                                      ),
+                                      onChanged: (v) {
+                                        final parsed = double.tryParse(v);
+                                        if (parsed != null) {
+                                          _gradingScale[i].minScore = parsed;
+                                        }
+                                      },
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: TextFormField(
+                                      initialValue: _gradingScale[i]
+                                          .points
+                                          .toStringAsFixed(1),
+                                      keyboardType:
+                                          const TextInputType.numberWithOptions(
+                                              decimal: true),
+                                      textAlign: TextAlign.center,
+                                      decoration: const InputDecoration(
+                                        labelText: 'نقاط',
+                                        contentPadding: EdgeInsets.symmetric(
+                                            horizontal: 4, vertical: 4),
+                                      ),
+                                      onChanged: (v) {
+                                        final parsed = double.tryParse(v);
+                                        if (parsed != null) {
+                                          _gradingScale[i].points = parsed;
+                                        }
+                                      },
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: TextFormField(
-                              controller: _opUserCtrl,
-                              decoration: const InputDecoration(
-                                  labelText: 'مستخدم عضو الرصد'),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: TextFormField(
-                              controller: _opPinCtrl,
-                              obscureText: true,
-                              decoration: const InputDecoration(
-                                labelText: 'رمز جديد لعضو الرصد',
-                                hintText: 'اتركه فارغاً للإبقاء على الحالي',
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: TextFormField(
-                              controller: _audUserCtrl,
-                              decoration: const InputDecoration(
-                                  labelText: 'مستخدم المراجع/العميد'),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: TextFormField(
-                              controller: _audPinCtrl,
-                              obscureText: true,
-                              decoration: const InputDecoration(
-                                labelText: 'رمز جديد للمراجع/العميد',
-                                hintText: 'اتركه فارغاً للإبقاء على الحالي',
-                              ),
-                            ),
-                          ),
                         ],
                       ),
                       const SizedBox(height: 20),

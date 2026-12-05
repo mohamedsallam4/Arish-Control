@@ -12,6 +12,7 @@ void showMultiYearArchiveDialog({
   required bool isDark,
   required VoidCallback onArchiveCreated,
 }) {
+  final messenger = ScaffoldMessenger.of(context);
   final titleCtrl = TextEditingController(
     text:
         'أرشيف ${DatabaseService.academicYear} — ${DatabaseService.semesterName} (${DatabaseService.settings.levelNameAr})',
@@ -144,7 +145,7 @@ void showMultiYearArchiveDialog({
                                     selectedArchiveId = created.id;
                                   });
                                   onArchiveCreated();
-                                  ScaffoldMessenger.of(context).showSnackBar(
+                                  messenger.showSnackBar(
                                     SnackBar(
                                       content: Text(
                                           '🗄️ تم حفظ [${created.archiveTitle}] في الأرشيف المقفل بنجاح!'),
@@ -211,6 +212,7 @@ void showMultiYearArchiveDialog({
                                     final isSel =
                                         item.id == selectedArchiveId;
                                     return ListTile(
+                                      key: ValueKey('archive_${item.id}'),
                                       selected: isSel,
                                       selectedTileColor: PremiumColors
                                           .goldBright
@@ -237,6 +239,30 @@ void showMultiYearArchiveDialog({
                                         'بتاريخ: ${item.archivedAt}\n${item.studentsCount} طالب • ${item.coursesCount} مقرر',
                                         style: const TextStyle(fontSize: 10.5),
                                       ),
+                                      trailing: canArchive
+                                          ? IconButton(
+                                              icon: const Icon(
+                                                Icons.delete_outline_rounded,
+                                                color: PremiumColors.dangerRuby,
+                                                size: 19,
+                                              ),
+                                              onPressed: () =>
+                                                  _confirmDeleteArchive(
+                                                context: context,
+                                                messenger: messenger,
+                                                archive: item,
+                                                onDeleted: () {
+                                                  setModalState(() {
+                                                    if (selectedArchiveId ==
+                                                        item.id) {
+                                                      selectedArchiveId = null;
+                                                    }
+                                                  });
+                                                  onArchiveCreated();
+                                                },
+                                              ),
+                                            )
+                                          : null,
                                       onTap: () => setModalState(() {
                                         selectedArchiveId = item.id;
                                         studentSearch = '';
@@ -339,6 +365,59 @@ void showMultiYearArchiveDialog({
                                             label: const Text('JSON',
                                                 style: TextStyle(fontSize: 11)),
                                           ),
+                                          const SizedBox(width: 6),
+                                          FilledButton.tonalIcon(
+                                            onPressed: () {
+                                              if (DatabaseService
+                                                  .restoreFromArchiveSnapshot(
+                                                      activeArchive)) {
+                                                onArchiveCreated();
+                                                Navigator.pop(ctx);
+                                                ScaffoldMessenger.of(context)
+                                                    .showSnackBar(
+                                                  SnackBar(
+                                                    content: Text(
+                                                        '♻️ تمت استعادة [${activeArchive.archiveTitle}] بنجاح!'),
+                                                    backgroundColor:
+                                                        PremiumColors
+                                                            .successEmerald,
+                                                  ),
+                                                );
+                                              }
+                                            },
+                                            icon: const Icon(
+                                                Icons.restore_page_rounded,
+                                                size: 15),
+                                            label: const Text('استرجاع للعمل',
+                                                style: TextStyle(fontSize: 11)),
+                                          ),
+                                          if (canArchive) ...[
+                                            const SizedBox(width: 6),
+                                            IconButton(
+                                              style: IconButton.styleFrom(
+                                                backgroundColor: PremiumColors
+                                                    .dangerRuby
+                                                    .withOpacity(0.12),
+                                              ),
+                                              icon: const Icon(
+                                                Icons.delete_forever_rounded,
+                                                color: PremiumColors.dangerRuby,
+                                                size: 18,
+                                              ),
+                                              onPressed: () =>
+                                                  _confirmDeleteArchive(
+                                                context: context,
+                                                messenger: messenger,
+                                                archive: activeArchive,
+                                                onDeleted: () {
+                                                  setModalState(() {
+                                                    selectedArchiveId = null;
+                                                  });
+                                                  onArchiveCreated();
+                                                },
+                                              ),
+                                            ),
+                                          ],
                                         ],
                                       ),
                                       const SizedBox(height: 10),
@@ -414,5 +493,141 @@ void showMultiYearArchiveDialog({
         );
       },
     ),
+  ).whenComplete(() {
+    titleCtrl.dispose();
+    actorCtrl.dispose();
+  });
+}
+
+void _confirmDeleteArchive({
+  required BuildContext context,
+  required ScaffoldMessengerState messenger,
+  required AcademicArchiveSnapshot archive,
+  required VoidCallback onDeleted,
+}) {
+  showDialog(
+    context: context,
+    builder: (delCtx) => _DeleteArchiveConfirmDialog(
+      archive: archive,
+      messenger: messenger,
+      onDeleted: onDeleted,
+    ),
   );
+}
+
+class _DeleteArchiveConfirmDialog extends StatefulWidget {
+  final AcademicArchiveSnapshot archive;
+  final ScaffoldMessengerState messenger;
+  final VoidCallback onDeleted;
+
+  const _DeleteArchiveConfirmDialog({
+    required this.archive,
+    required this.messenger,
+    required this.onDeleted,
+  });
+
+  @override
+  State<_DeleteArchiveConfirmDialog> createState() =>
+      _DeleteArchiveConfirmDialogState();
+}
+
+class _DeleteArchiveConfirmDialogState
+    extends State<_DeleteArchiveConfirmDialog> {
+  final TextEditingController _pinCtrl = TextEditingController();
+  String? _errorText;
+
+  @override
+  void dispose() {
+    _pinCtrl.dispose();
+    super.dispose();
+  }
+
+  void _submitDelete() {
+    final ok = DatabaseService.deleteArchiveSnapshot(
+      archiveId: widget.archive.id,
+      pin: _pinCtrl.text,
+    );
+    if (ok) {
+      Navigator.of(context).pop();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        widget.onDeleted();
+        widget.messenger.showSnackBar(
+          SnackBar(
+            content: Text(
+                '🗑️ تم حذف السجل الأرشيفي [${widget.archive.archiveTitle}] بنجاح.'),
+            backgroundColor: PremiumColors.dangerRuby,
+          ),
+        );
+      });
+    } else {
+      setState(() {
+        _errorText = '❌ الرمز السري لرئيس الكنترول غير صحيح!';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      title: const Row(
+        children: [
+          Icon(Icons.delete_forever_rounded,
+              color: PremiumColors.dangerRuby, size: 26),
+          SizedBox(width: 10),
+          Text(
+            'تأكيد حذف السجل الأرشيفي',
+            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15.5),
+          ),
+        ],
+      ),
+      content: SizedBox(
+        width: 420,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'أنت على وشك حذف: "${widget.archive.archiveTitle}" نهائياً.\nيرجى إدخال الرمز السري لرئيس الكنترول لتأكيد الحذف:',
+              style: const TextStyle(fontSize: 12.5, height: 1.5),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _pinCtrl,
+              obscureText: true,
+              onSubmitted: (_) => _submitDelete(),
+              decoration: const InputDecoration(
+                labelText: 'الرمز السري لرئيس الكنترول',
+                prefixIcon: Icon(Icons.lock_rounded),
+              ),
+            ),
+            if (_errorText != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                _errorText!,
+                style: const TextStyle(
+                  color: PremiumColors.dangerRuby,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 12,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('إلغاء'),
+        ),
+        FilledButton.icon(
+          style:
+              FilledButton.styleFrom(backgroundColor: PremiumColors.dangerRuby),
+          onPressed: _submitDelete,
+          icon: const Icon(Icons.delete_rounded, size: 17),
+          label: const Text('تأكيد الحذف النهائي'),
+        ),
+      ],
+    );
+  }
 }

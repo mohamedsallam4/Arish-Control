@@ -56,6 +56,7 @@ class _RapidGradingScreenState extends State<RapidGradingScreen> {
   final TextEditingController _searchCtrl = TextEditingController();
   String _searchQuery = '';
   GradingFilterMode _filterMode = GradingFilterMode.all;
+  bool _directCourseworkMode = false;
 
   final Map<String, List<FocusNode>> _rowFocusNodes = {};
   final Map<String, List<TextEditingController>> _rowControllers = {};
@@ -74,6 +75,34 @@ class _RapidGradingScreenState extends State<RapidGradingScreen> {
                 departments: [],
               ),
       );
+
+  @override
+  void initState() {
+    super.initState();
+    _syncDirectModeWithCourseGrades();
+  }
+
+  @override
+  void didUpdateWidget(covariant RapidGradingScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.selectedCourseName != widget.selectedCourseName ||
+        oldWidget.allCourseStudents.length != widget.allCourseStudents.length) {
+      _syncDirectModeWithCourseGrades();
+    }
+  }
+
+  void _syncDirectModeWithCourseGrades() {
+    final grades = DatabaseService.getGradesForCourse(_activeCourse.name);
+    final hasDirect40 = grades.values.any((g) =>
+        g.directCoursework40 != null &&
+        g.attendance5 == null &&
+        g.practical10 == null &&
+        g.midterm15 == null &&
+        g.oral10 == null);
+    if (hasDirect40 && !_directCourseworkMode) {
+      _directCourseworkMode = true;
+    }
+  }
 
   @override
   void dispose() {
@@ -110,22 +139,39 @@ class _RapidGradingScreenState extends State<RapidGradingScreen> {
     final k = _cellKey(courseName, studentId);
     return _rowFocusNodes.putIfAbsent(
       k,
-      () => List.generate(5, (_) => FocusNode()),
+      () => List.generate(6, (_) => FocusNode()),
     );
   }
 
   List<TextEditingController> _getControllersForStudent(
       String courseName, int studentId, GradeEntry g) {
     final k = _cellKey(courseName, studentId);
-    return _rowControllers.putIfAbsent(k, () {
-      return [
-        TextEditingController(text: _fmtNum(g.attendance5)),
-        TextEditingController(text: _fmtNum(g.practical10)),
-        TextEditingController(text: _fmtNum(g.midterm15)),
-        TextEditingController(text: _fmtNum(g.oral10)),
-        TextEditingController(text: _fmtNum(g.written60)),
-      ];
-    });
+    final nodes = _getFocusNodesForStudent(courseName, studentId);
+    final existing = _rowControllers[k];
+    if (existing != null) {
+      if (!nodes[0].hasFocus) existing[0].text = _fmtNum(g.attendance5);
+      if (!nodes[1].hasFocus) existing[1].text = _fmtNum(g.practical10);
+      if (!nodes[2].hasFocus) existing[2].text = _fmtNum(g.midterm15);
+      if (!nodes[3].hasFocus) existing[3].text = _fmtNum(g.oral10);
+      if (!nodes[4].hasFocus) existing[4].text = _fmtNum(g.written60);
+      if (!nodes[5].hasFocus) {
+        existing[5].text =
+            g.hasCoursework ? _fmtNum(g.courseworkTotal40) : '';
+      }
+      return existing;
+    }
+
+    final created = [
+      TextEditingController(text: _fmtNum(g.attendance5)),
+      TextEditingController(text: _fmtNum(g.practical10)),
+      TextEditingController(text: _fmtNum(g.midterm15)),
+      TextEditingController(text: _fmtNum(g.oral10)),
+      TextEditingController(text: _fmtNum(g.written60)),
+      TextEditingController(
+          text: g.hasCoursework ? _fmtNum(g.courseworkTotal40) : ''),
+    ];
+    _rowControllers[k] = created;
+    return created;
   }
 
   String _fmtNum(double? val) {
@@ -179,19 +225,31 @@ class _RapidGradingScreenState extends State<RapidGradingScreen> {
     int targetRow = rowIdx;
     int targetCol = colIdx;
 
-    if (targetCol >= 5) {
-      targetCol = 0;
-      targetRow += 1;
-    } else if (targetCol < 0) {
-      targetCol = 4;
-      targetRow -= 1;
-    }
+    if (_directCourseworkMode) {
+      if (targetCol != 5 && targetCol != 4) {
+        targetCol = 5;
+      }
+      if (targetRow >= visibleStudents.length) {
+        targetRow = 0;
+        targetCol = (targetCol == 5) ? 4 : 5;
+      } else if (targetRow < 0) {
+        targetRow = visibleStudents.length - 1;
+      }
+    } else {
+      if (targetCol >= 5) {
+        targetCol = 0;
+        targetRow += 1;
+      } else if (targetCol < 0) {
+        targetCol = 4;
+        targetRow -= 1;
+      }
 
-    if (targetRow >= visibleStudents.length) {
-      targetRow = 0;
-      targetCol = (targetCol + 1) % 5;
-    } else if (targetRow < 0) {
-      targetRow = visibleStudents.length - 1;
+      if (targetRow >= visibleStudents.length) {
+        targetRow = 0;
+        targetCol = (targetCol + 1) % 5;
+      } else if (targetRow < 0) {
+        targetRow = visibleStudents.length - 1;
+      }
     }
 
     final targetStudent = visibleStudents[targetRow];
@@ -575,6 +633,25 @@ class _RapidGradingScreenState extends State<RapidGradingScreen> {
                       onSelected: (_) =>
                           setState(() => _filterMode = GradingFilterMode.mercy),
                     ),
+                    FilterChip(
+                      avatar: Icon(
+                        _directCourseworkMode
+                            ? Icons.speed_rounded
+                            : Icons.view_column_rounded,
+                        size: 15,
+                      ),
+                      label: Text(
+                        _directCourseworkMode
+                            ? 'أعمال السنة: مباشر (من 40)'
+                            : 'أعمال السنة: تفصيلي (5+10+15+10)',
+                        style: const TextStyle(
+                            fontSize: 11.5, fontWeight: FontWeight.bold),
+                      ),
+                      selected: _directCourseworkMode,
+                      selectedColor: PremiumColors.isTeal.withOpacity(0.22),
+                      onSelected: (v) =>
+                          setState(() => _directCourseworkMode = v),
+                    ),
                   ],
                 ),
               ),
@@ -628,8 +705,8 @@ class _RapidGradingScreenState extends State<RapidGradingScreen> {
               const Expanded(
                 child: Center(
                   child: Text(
-                    'لا توجد نتائج مطابقة لعبارة البحث أو الفلتر المختار.',
-                    style: TextStyle(color: Colors.grey, fontSize: 13.5),
+                    'لا يوجد طلاب مطابقون للبحث أو الفلتر المختار حالياً.',
+                    style: TextStyle(fontSize: 14, color: Colors.grey),
                   ),
                 ),
               )
@@ -638,143 +715,194 @@ class _RapidGradingScreenState extends State<RapidGradingScreen> {
                 child: SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
                   child: SizedBox(
-                    width: 1440,
+                    width: 1180,
                     child: ListView.separated(
                       itemCount: visibleStudents.length,
-                      separatorBuilder: (_, __) => const Divider(height: 6),
+                      separatorBuilder: (_, __) => const SizedBox(height: 8),
                       itemBuilder: (context, idx) {
                         final st = visibleStudents[idx];
-                        final g = courseGrades.putIfAbsent(
-                            st.id, () => GradeEntry());
-                        final focusNodes = _getFocusNodesForStudent(
-                            _activeCourse.name, st.id);
+                        final g =
+                            courseGrades.putIfAbsent(st.id, () => GradeEntry());
+                        final focusNodes =
+                            _getFocusNodesForStudent(_activeCourse.name, st.id);
                         final controllers = _getControllersForStudent(
                             _activeCourse.name, st.id, g);
                         final rowNotifier = _getRowNotifier(st.id);
 
-                        return Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 4),
+                        return Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: widget.isDark
+                                ? const Color(0xFF0B1324).withOpacity(0.75)
+                                : const Color(0xFFF8FAFC),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: widget.isDark
+                                  ? PremiumColors.darkBorder
+                                  : const Color(0xFFE2E8F0),
+                            ),
+                          ),
                           child: Row(
                             children: [
                               SizedBox(
-                                width: 240,
+                                width: 225,
                                 child: Text(
-                                  '${idx + 1}. [${st.id}] ${st.name} (${st.department})',
+                                  '[${st.id}] ${st.name} (${st.department})',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 12.5,
-                                  ),
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 12),
                                 ),
                               ),
-                              RapidSpreadsheetCell(
-                                label: 'حضور (5)',
-                                controller: controllers[0],
-                                focusNode: focusNodes[0],
-                                maxVal: 5,
-                                isReadOnly: isLocked,
-                                onValidChanged: (v) {
-                                  g.attendance5 = v;
-                                  g.directCoursework40 = null;
-                                  DatabaseService.saveGrade(
-                                    courseName: _activeCourse.name,
-                                    studentId: st.id,
-                                    grade: g,
-                                  );
-                                  rowNotifier.value++;
-                                  widget.onDataMutated();
-                                },
-                                onNavigateDown: () =>
-                                    _navigateGrid(visibleStudents, idx + 1, 0),
-                                onNavigateUp: () =>
-                                    _navigateGrid(visibleStudents, idx - 1, 0),
-                                onNavigateNextCol: () =>
-                                    _navigateGrid(visibleStudents, idx, 1),
-                                onNavigatePrevCol: () =>
-                                    _navigateGrid(visibleStudents, idx, -1),
-                              ),
-                              const SizedBox(width: 6),
-                              RapidSpreadsheetCell(
-                                label: 'عملي (10)',
-                                controller: controllers[1],
-                                focusNode: focusNodes[1],
-                                maxVal: 10,
-                                isReadOnly: isLocked,
-                                onValidChanged: (v) {
-                                  g.practical10 = v;
-                                  g.directCoursework40 = null;
-                                  DatabaseService.saveGrade(
-                                    courseName: _activeCourse.name,
-                                    studentId: st.id,
-                                    grade: g,
-                                  );
-                                  rowNotifier.value++;
-                                  widget.onDataMutated();
-                                },
-                                onNavigateDown: () =>
-                                    _navigateGrid(visibleStudents, idx + 1, 1),
-                                onNavigateUp: () =>
-                                    _navigateGrid(visibleStudents, idx - 1, 1),
-                                onNavigateNextCol: () =>
-                                    _navigateGrid(visibleStudents, idx, 2),
-                                onNavigatePrevCol: () =>
-                                    _navigateGrid(visibleStudents, idx, 0),
-                              ),
-                              const SizedBox(width: 6),
-                              RapidSpreadsheetCell(
-                                label: 'ميدترم (15)',
-                                controller: controllers[2],
-                                focusNode: focusNodes[2],
-                                maxVal: 15,
-                                isReadOnly: isLocked,
-                                onValidChanged: (v) {
-                                  g.midterm15 = v;
-                                  g.directCoursework40 = null;
-                                  DatabaseService.saveGrade(
-                                    courseName: _activeCourse.name,
-                                    studentId: st.id,
-                                    grade: g,
-                                  );
-                                  rowNotifier.value++;
-                                  widget.onDataMutated();
-                                },
-                                onNavigateDown: () =>
-                                    _navigateGrid(visibleStudents, idx + 1, 2),
-                                onNavigateUp: () =>
-                                    _navigateGrid(visibleStudents, idx - 1, 2),
-                                onNavigateNextCol: () =>
-                                    _navigateGrid(visibleStudents, idx, 3),
-                                onNavigatePrevCol: () =>
-                                    _navigateGrid(visibleStudents, idx, 1),
-                              ),
-                              const SizedBox(width: 6),
-                              RapidSpreadsheetCell(
-                                label: 'شفهي (10)',
-                                controller: controllers[3],
-                                focusNode: focusNodes[3],
-                                maxVal: 10,
-                                isReadOnly: isLocked,
-                                onValidChanged: (v) {
-                                  g.oral10 = v;
-                                  g.directCoursework40 = null;
-                                  DatabaseService.saveGrade(
-                                    courseName: _activeCourse.name,
-                                    studentId: st.id,
-                                    grade: g,
-                                  );
-                                  rowNotifier.value++;
-                                  widget.onDataMutated();
-                                },
-                                onNavigateDown: () =>
-                                    _navigateGrid(visibleStudents, idx + 1, 3),
-                                onNavigateUp: () =>
-                                    _navigateGrid(visibleStudents, idx - 1, 3),
-                                onNavigateNextCol: () =>
-                                    _navigateGrid(visibleStudents, idx, 4),
-                                onNavigatePrevCol: () =>
-                                    _navigateGrid(visibleStudents, idx, 2),
-                              ),
+                              if (_directCourseworkMode) ...[
+                                RapidSpreadsheetCell(
+                                  label: 'أعمال السنة (40)',
+                                  controller: controllers[5],
+                                  focusNode: focusNodes[5],
+                                  maxVal: 40,
+                                  isReadOnly: isLocked,
+                                  onValidChanged: (v) {
+                                    g.directCoursework40 = v;
+                                    g.attendance5 = null;
+                                    g.practical10 = null;
+                                    g.midterm15 = null;
+                                    g.oral10 = null;
+                                    DatabaseService.saveGrade(
+                                      courseName: _activeCourse.name,
+                                      studentId: st.id,
+                                      grade: g,
+                                    );
+                                    rowNotifier.value++;
+                                    widget.onDataMutated();
+                                  },
+                                  onNavigateDown: () => _navigateGrid(
+                                      visibleStudents, idx + 1, 5),
+                                  onNavigateUp: () => _navigateGrid(
+                                      visibleStudents, idx - 1, 5),
+                                  onNavigateNextCol: () =>
+                                      _navigateGrid(visibleStudents, idx, 4),
+                                  onNavigatePrevCol: () =>
+                                      _navigateGrid(visibleStudents, idx, 4),
+                                ),
+                              ] else ...[
+                                RapidSpreadsheetCell(
+                                  label: 'حضور (5)',
+                                  controller: controllers[0],
+                                  focusNode: focusNodes[0],
+                                  maxVal: 5,
+                                  isReadOnly: isLocked,
+                                  onValidChanged: (v) {
+                                    g.attendance5 = v;
+                                    g.directCoursework40 = null;
+                                    controllers[5].text =
+                                        _fmtNum(g.courseworkTotal40);
+                                    DatabaseService.saveGrade(
+                                      courseName: _activeCourse.name,
+                                      studentId: st.id,
+                                      grade: g,
+                                    );
+                                    rowNotifier.value++;
+                                    widget.onDataMutated();
+                                  },
+                                  onNavigateDown: () => _navigateGrid(
+                                      visibleStudents, idx + 1, 0),
+                                  onNavigateUp: () => _navigateGrid(
+                                      visibleStudents, idx - 1, 0),
+                                  onNavigateNextCol: () =>
+                                      _navigateGrid(visibleStudents, idx, 1),
+                                  onNavigatePrevCol: () =>
+                                      _navigateGrid(visibleStudents, idx, -1),
+                                ),
+                                const SizedBox(width: 6),
+                                RapidSpreadsheetCell(
+                                  label: 'عملي (10)',
+                                  controller: controllers[1],
+                                  focusNode: focusNodes[1],
+                                  maxVal: 10,
+                                  isReadOnly: isLocked,
+                                  onValidChanged: (v) {
+                                    g.practical10 = v;
+                                    g.directCoursework40 = null;
+                                    controllers[5].text =
+                                        _fmtNum(g.courseworkTotal40);
+                                    DatabaseService.saveGrade(
+                                      courseName: _activeCourse.name,
+                                      studentId: st.id,
+                                      grade: g,
+                                    );
+                                    rowNotifier.value++;
+                                    widget.onDataMutated();
+                                  },
+                                  onNavigateDown: () => _navigateGrid(
+                                      visibleStudents, idx + 1, 1),
+                                  onNavigateUp: () => _navigateGrid(
+                                      visibleStudents, idx - 1, 1),
+                                  onNavigateNextCol: () =>
+                                      _navigateGrid(visibleStudents, idx, 2),
+                                  onNavigatePrevCol: () =>
+                                      _navigateGrid(visibleStudents, idx, 0),
+                                ),
+                                const SizedBox(width: 6),
+                                RapidSpreadsheetCell(
+                                  label: 'ميدترم (15)',
+                                  controller: controllers[2],
+                                  focusNode: focusNodes[2],
+                                  maxVal: 15,
+                                  isReadOnly: isLocked,
+                                  onValidChanged: (v) {
+                                    g.midterm15 = v;
+                                    g.directCoursework40 = null;
+                                    controllers[5].text =
+                                        _fmtNum(g.courseworkTotal40);
+                                    DatabaseService.saveGrade(
+                                      courseName: _activeCourse.name,
+                                      studentId: st.id,
+                                      grade: g,
+                                    );
+                                    rowNotifier.value++;
+                                    widget.onDataMutated();
+                                  },
+                                  onNavigateDown: () => _navigateGrid(
+                                      visibleStudents, idx + 1, 2),
+                                  onNavigateUp: () => _navigateGrid(
+                                      visibleStudents, idx - 1, 2),
+                                  onNavigateNextCol: () =>
+                                      _navigateGrid(visibleStudents, idx, 3),
+                                  onNavigatePrevCol: () =>
+                                      _navigateGrid(visibleStudents, idx, 1),
+                                ),
+                                const SizedBox(width: 6),
+                                RapidSpreadsheetCell(
+                                  label: 'شفهي (10)',
+                                  controller: controllers[3],
+                                  focusNode: focusNodes[3],
+                                  maxVal: 10,
+                                  isReadOnly: isLocked,
+                                  onValidChanged: (v) {
+                                    g.oral10 = v;
+                                    g.directCoursework40 = null;
+                                    controllers[5].text =
+                                        _fmtNum(g.courseworkTotal40);
+                                    DatabaseService.saveGrade(
+                                      courseName: _activeCourse.name,
+                                      studentId: st.id,
+                                      grade: g,
+                                    );
+                                    rowNotifier.value++;
+                                    widget.onDataMutated();
+                                  },
+                                  onNavigateDown: () => _navigateGrid(
+                                      visibleStudents, idx + 1, 3),
+                                  onNavigateUp: () => _navigateGrid(
+                                      visibleStudents, idx - 1, 3),
+                                  onNavigateNextCol: () =>
+                                      _navigateGrid(visibleStudents, idx, 4),
+                                  onNavigatePrevCol: () =>
+                                      _navigateGrid(visibleStudents, idx, 2),
+                                ),
+                              ],
                               const SizedBox(width: 10),
                               ValueListenableBuilder<int>(
                                 valueListenable: rowNotifier,
