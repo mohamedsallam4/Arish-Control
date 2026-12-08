@@ -2911,18 +2911,22 @@ class ReportService {
         }
       }
 
-      sb.writeln(
-          '    <Row ss:Height="24"><Cell ss:MergeAcross="6" ss:StyleID="StatsBar"><Data ss:Type="String">إجمالي الطلاب المسجلين: ${enrolled.length} طالب | المستجدون: $freshCount | الباقون للإعادة: $retainedCount | متوسط المعدل (CGPA): $avgGpa</Data></Cell></Row>');
-      sb.writeln('    <Row ss:Height="12"/>');
-      sb.writeln('    <Row ss:Height="28">');
-      sb.writeln(
-          '      <Cell ss:MergeAcross="1" ss:StyleID="SigBox"><Data ss:Type="String">أستاذ المقرر: ${_escapeXml(course.instructor)}</Data></Cell>');
-      sb.writeln(
-          '      <Cell ss:MergeAcross="2" ss:StyleID="SigBox"><Data ss:Type="String">رئيس الكنترول: ${_escapeXml(_cfg.controlHeadName)}</Data></Cell>');
-      sb.writeln(
-          '      <Cell ss:MergeAcross="1" ss:StyleID="SigBox"><Data ss:Type="String">وكيل الكلية: ${_escapeXml(_cfg.viceDeanName)}</Data></Cell>');
-      sb.writeln('    </Row>');
+      // إضافة صفوف فارغة جاهزة لإضافة طلاب من مستويات أخرى (يمكن كتابة الاسم فقط بدون إجبار باقي الخانات)
+      for (int emptyIdx = 0; emptyIdx < 25; emptyIdx++) {
+        sb.writeln('    <Row ss:Height="20">');
+        sb.writeln(
+            '      <Cell ss:StyleID="CellReg"><Data ss:Type="Number">${enrolled.length + emptyIdx + 1}</Data></Cell>');
+        sb.writeln('      <Cell ss:StyleID="CellName"/>');
+        sb.writeln('      <Cell ss:StyleID="CellReg"/>');
+        sb.writeln('      <Cell ss:StyleID="CellId"/>');
+        sb.writeln('      <Cell ss:StyleID="CellReg"/>');
+        sb.writeln('      <Cell ss:StyleID="CellGpa"/>');
+        sb.writeln('      <Cell ss:StyleID="CellDept"/>');
+        sb.writeln('    </Row>');
+      }
 
+      sb.writeln(
+          '    <Row ss:Height="24"><Cell ss:MergeAcross="6" ss:StyleID="StatsBar"><Data ss:Type="String">إجمالي المقيدين بالكشف: ${enrolled.length} طالب (مستجد: $freshCount | باقي: $retainedCount) | متوسط المعدل التراكمي للمقرر: $avgGpa | يمكنك إضافة طلاب جدد في الصفوف الفارغة وإعادة رفع الشيت</Data></Cell></Row>');
       sb.writeln('  </Table>');
       sb.writeln(
           '  <WorksheetOptions xmlns="urn:schemas-microsoft-com:office:excel"><DisplayRightToLeft/></WorksheetOptions>');
@@ -4024,13 +4028,224 @@ class ReportService {
   }
 
   static String _cleanStatus(String raw) {
-    if (raw.contains('باقي') ||
-        raw.contains('إعادة') ||
-        raw.contains('اعادة') ||
-        raw.toLowerCase().contains('ret')) {
+    final clean = raw.trim();
+    if (clean.contains('لائحة') ||
+        clean.contains('قديمة') ||
+        clean.contains('قديمه')) {
+      return 'باقي لائحة قديمة';
+    }
+    if (clean.contains('باقي') ||
+        clean.contains('إعادة') ||
+        clean.contains('اعادة') ||
+        clean.toLowerCase().contains('ret')) {
       return 'باقي للاعادة';
     }
     return 'مستجد';
+  }
+
+  /// استيراد طلاب مقرر محدد من شيت المقرر (يدعم إدخال الاسم فقط بدون رقم جلوس أو بيانات إجبارية)
+  static List<StudentRecord> parseCourseRosterStudentsFromText({
+    required String rawText,
+    required CourseMetadata targetCourse,
+    required List<StudentRecord> existingStudents,
+  }) {
+    final List<StudentRecord> result = [];
+    final trimmed = rawText.trim();
+    if (trimmed.isEmpty) return result;
+
+    final List<List<String>> extractedRows = [];
+    final lower = trimmed.toLowerCase();
+
+    if (lower.contains('<workbook') && lower.contains('<row')) {
+      final rowRegex =
+          RegExp(r'<row[^>]*>(.*?)<\/row>', dotAll: true, caseSensitive: false);
+      final cellRegex = RegExp(
+          r'<cell[^>]*>.*?<data[^>]*>(.*?)<\/data>.*?<\/cell>',
+          dotAll: true,
+          caseSensitive: false);
+      final tagStrip = RegExp(r'<[^>]+>');
+
+      for (final rowMatch in rowRegex.allMatches(trimmed)) {
+        final rowContent = rowMatch.group(1) ?? '';
+        final cells = cellRegex
+            .allMatches(rowContent)
+            .map((m) => _cleanCellText((m.group(1) ?? '').replaceAll(tagStrip, '')))
+            .toList();
+        if (cells.isNotEmpty) extractedRows.add(cells);
+      }
+    } else if (lower.contains('<tr') || lower.contains('<table')) {
+      final rowRegex =
+          RegExp(r'<tr[^>]*>(.*?)<\/tr>', dotAll: true, caseSensitive: false);
+      final cellRegex = RegExp(r'<t[dh][^>]*>(.*?)<\/t[dh]>',
+          dotAll: true, caseSensitive: false);
+      final tagStrip = RegExp(r'<[^>]+>');
+
+      for (final rowMatch in rowRegex.allMatches(trimmed)) {
+        final rowContent = rowMatch.group(1) ?? '';
+        final cells = cellRegex
+            .allMatches(rowContent)
+            .map((m) => _cleanCellText((m.group(1) ?? '').replaceAll(tagStrip, '')))
+            .toList();
+        if (cells.isNotEmpty) extractedRows.add(cells);
+      }
+    } else {
+      final lines = trimmed.split('\n');
+      String sep = '\t';
+      if (!lines.first.contains('\t')) {
+        sep = lines.first.contains(';') ? ';' : ',';
+      }
+      for (final line in lines) {
+        if (line.trim().isEmpty) continue;
+        extractedRows.add(line
+            .split(sep)
+            .map((p) => _cleanCellText(p.replaceAll('"', '')))
+            .toList());
+      }
+    }
+
+    // توليد أرقام جلوس تلقائية فريدة للطلاب الذين يتم إدخالهم بالاسم فقط بدون كود
+    final Set<int> usedIds = {
+      ...existingStudents.map((s) => s.id),
+    };
+    int nextAutoId = 9001;
+    while (usedIds.contains(nextAutoId)) {
+      nextAutoId++;
+    }
+
+    final defaultDept = targetCourse.departments.isNotEmpty &&
+            targetCourse.departments.first != 'GENERAL'
+        ? targetCourse.departments.first
+        : _cfg.activeDepartments.first.code;
+
+    for (final cells in extractedRows) {
+      if (cells.every((c) => c.trim().isEmpty)) continue;
+
+      final joined = cells.join(' ');
+      if (joined.contains('جامعة') ||
+          joined.contains('كشف قيد') ||
+          joined.contains('أستاذ المقرر') ||
+          joined.contains('إجمالي المقيدين') ||
+          joined.contains('رئيس الكنترول') ||
+          (joined.contains('الاسم') && joined.contains('ID')) ||
+          (joined.contains('الاسم') && joined.contains('حالة القيد'))) {
+        continue;
+      }
+
+      String name = '';
+      String statusRaw = 'مستجد';
+      int? sid;
+      int prevHours = 0;
+      double prevCgpa = 2.0;
+      String dept = defaultDept;
+
+      // تنسيق شيت المقرر القياسي: [0]=م, [1]=الاسم, [2]=حالة القيد, [3]=ID, [4]=الساعات المكتسبة, [5]=CGPA, [6]=الشعبة
+      if (cells.length >= 2 &&
+          _extractInt(cells[0]) != null &&
+          _extractInt(cells[1]) == null) {
+        name = cells[1].trim();
+        if (cells.length > 2 && cells[2].trim().isNotEmpty) {
+          statusRaw = cells[2].trim();
+        }
+        if (cells.length > 3) {
+          final parsedId = _extractInt(cells[3]);
+          if (parsedId != null && parsedId >= 100) sid = parsedId;
+        }
+        if (cells.length > 4) {
+          prevHours = _extractInt(cells[4]) ?? 0;
+        }
+        if (cells.length > 5 && cells[5].trim().isNotEmpty) {
+          prevCgpa = double.tryParse(cells[5].replaceAll(',', '.')) ?? 2.0;
+        }
+        if (cells.length > 6 && cells[6].trim().isNotEmpty) {
+          dept = _cleanDepartment(cells[6]);
+        }
+      } else {
+        // دعم لصق مبسط (الاسم فقط أو الاسم + رقم الجلوس في أي عمود)
+        for (final cell in cells) {
+          final clean = cell.trim();
+          if (clean.isEmpty) continue;
+          final asInt = _extractInt(clean);
+          if (asInt != null && asInt >= 100 && sid == null) {
+            sid = asInt;
+          } else if (clean.contains('لائحة') ||
+              clean.contains('باقي') ||
+              clean.contains('مستجد')) {
+            statusRaw = clean;
+          } else if (_cfg.departments
+              .any((d) => d.code.toUpperCase() == clean.toUpperCase())) {
+            dept = _cleanDepartment(clean);
+          } else if (asInt == null &&
+              double.tryParse(clean.replaceAll(',', '.')) == null &&
+              name.isEmpty) {
+            name = clean;
+          }
+        }
+      }
+
+      if (name.isEmpty) continue;
+
+      final status = _cleanStatus(statusRaw);
+
+      // البحث عن الطالب أولاً برقم الجلوس أو بالاسم المطابق لدمج المقرر في سجله دون تكراره
+      StudentRecord? matchedExisting;
+      if (sid != null) {
+        final idxById = existingStudents.indexWhere((s) => s.id == sid);
+        if (idxById != -1) matchedExisting = existingStudents[idxById];
+      }
+      if (matchedExisting == null) {
+        final idxByName = existingStudents
+            .indexWhere((s) => s.name.trim() == name.trim());
+        if (idxByName != -1) matchedExisting = existingStudents[idxByName];
+      }
+
+      if (matchedExisting != null) {
+        final updatedCourses =
+            List<String>.from(matchedExisting.enrolledCourses);
+        int updatedRegHours = matchedExisting.registeredHours;
+        if (!updatedCourses.contains(targetCourse.name)) {
+          updatedCourses.add(targetCourse.name);
+          updatedRegHours += targetCourse.creditHours;
+        }
+        result.add(StudentRecord(
+          id: matchedExisting.id,
+          name: matchedExisting.name,
+          department: matchedExisting.department,
+          status: statusRaw.trim().isNotEmpty ? status : matchedExisting.status,
+          levelLabel: matchedExisting.levelLabel,
+          previousEarnedHours: matchedExisting.previousEarnedHours,
+          previousCgpa: matchedExisting.previousCgpa,
+          registeredHours: updatedRegHours,
+          enrolledCourses: updatedCourses,
+          consecutiveProbationCount:
+              matchedExisting.consecutiveProbationCount,
+        ));
+      } else {
+        int finalId = sid ?? nextAutoId;
+        while (usedIds.contains(finalId)) {
+          finalId++;
+        }
+        usedIds.add(finalId);
+        if (finalId >= nextAutoId) {
+          nextAutoId = finalId + 1;
+        }
+
+        result.add(StudentRecord(
+          id: finalId,
+          name: name,
+          department: dept,
+          status: status,
+          levelLabel: status == 'مستجد'
+              ? '${_cfg.levelNameAr} $dept'
+              : '${_cfg.levelNameAr} $status $dept',
+          previousEarnedHours: prevHours,
+          previousCgpa: prevCgpa,
+          registeredHours: targetCourse.creditHours,
+          enrolledCourses: [targetCourse.name],
+        ));
+      }
+    }
+
+    return result;
   }
 
   /// توليد شيت رصد مادة مخصص لدكتور المقرر (Excel Premium .xls مع معادلات الجمع)

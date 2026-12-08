@@ -830,7 +830,11 @@ void showFullStudentEditDialog({
           activeDepts.any((d) => d.code == studentToEdit.department))
       ? studentToEdit.department
       : activeDepts.first.code;
-  String selectedStatus = isNew ? 'مستجد' : studentToEdit.status;
+  const validStatuses = ['مستجد', 'باقي للاعادة', 'باقي لائحة قديمة'];
+  String selectedStatus =
+      (!isNew && validStatuses.contains(studentToEdit.status))
+          ? studentToEdit.status
+          : 'مستجد';
   final Set<String> selectedCourses =
       isNew ? <String>{} : studentToEdit.enrolledCourses.toSet();
 
@@ -917,6 +921,9 @@ void showFullStudentEditDialog({
                           DropdownMenuItem(
                               value: 'باقي للاعادة',
                               child: Text('باقي للإعادة')),
+                          DropdownMenuItem(
+                              value: 'باقي لائحة قديمة',
+                              child: Text('باقي لائحة قديمة')),
                         ],
                         onChanged: (v) {
                           if (v != null) {
@@ -1025,19 +1032,29 @@ void showFullStudentEditDialog({
               style: FilledButton.styleFrom(
                   backgroundColor: PremiumColors.successEmerald),
               onPressed: () {
-                final sid = int.tryParse(idCtrl.text.trim());
-                final sname = nameCtrl.text.trim();
-                if (sid == null || sname.isEmpty) return;
+                final nameInput = nameCtrl.text.trim();
+                if (nameInput.isEmpty) return;
+
+                int? sid = int.tryParse(idCtrl.text.trim());
+                if (sid == null) {
+                  final existingIds =
+                      DatabaseService.getStudents().map((s) => s.id).toSet();
+                  int autoId = 9001;
+                  while (existingIds.contains(autoId)) {
+                    autoId++;
+                  }
+                  sid = autoId;
+                }
 
                 final levelAr = DatabaseService.settings.levelNameAr;
                 final rec = StudentRecord(
                   id: sid,
-                  name: sname,
+                  name: nameInput,
                   department: selectedDept,
                   status: selectedStatus,
                   levelLabel: selectedStatus == 'مستجد'
                       ? '$levelAr $selectedDept'
-                      : '$levelAr باقي $selectedDept',
+                      : '$levelAr $selectedStatus $selectedDept',
                   previousEarnedHours:
                       int.tryParse(prevHoursCtrl.text.trim()) ?? 0,
                   previousCgpa:
@@ -1069,6 +1086,192 @@ void showFullStudentEditDialog({
     prevHoursCtrl.dispose();
     prevCgpaCtrl.dispose();
   });
+}
+
+/// نافذة استيراد ودمج طلاب مقرر محدد (يدعم تنزيل شيت المقرر، إضافة طلاب جدد بالاسم فقط أو بكود، وإعادة رفعه)
+void showCourseRosterImportDialog({
+  required BuildContext context,
+  required CourseMetadata course,
+  required List<StudentRecord> allStudents,
+  required VoidCallback onImported,
+}) {
+  final textCtrl = TextEditingController();
+  int previewCount = 0;
+
+  showDialog(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (context, setModalState) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        title: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: PremiumColors.isTeal.withOpacity(0.16),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: const Icon(Icons.group_add_rounded,
+                  color: PremiumColors.isTeal, size: 25),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'إدارة ورفع طلاب مقرر: ${course.name} (${course.code})',
+                    style: const TextStyle(
+                        fontWeight: FontWeight.bold, fontSize: 15),
+                  ),
+                  const Text(
+                    'إضافة طلاب محولين من مستويات أخرى بالاسم فقط أو ببياناتهم الكاملة وتسجيلهم في هذا المقرر',
+                    style: TextStyle(fontSize: 11, color: Colors.grey),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        content: SizedBox(
+          width: 650,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: PremiumColors.csBlue.withOpacity(0.10),
+                  borderRadius: BorderRadius.circular(10),
+                  border:
+                      Border.all(color: PremiumColors.csBlue.withOpacity(0.4)),
+                ),
+                child: const Text(
+                  '💡 مرونة كاملة: يمكنك تنزيل شيت طلاب المقرر، كتابة أسماء الطلاب الجدد في الصفوف الفارغة (حتى لو كتبت الاسم فقط بدون رقم جلوس أو قسم)، ثم رفع الشيت هنا ليُحفظوا ضمن طلاب المستوى ومسجلين في هذه المادة تلقائياً.',
+                  style: TextStyle(fontSize: 11.5, height: 1.5),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () {
+                        final html = ReportService.buildSingleCourseRosterExcel(
+                          course: course,
+                          allStudents: allStudents,
+                          academicYear: DatabaseService.academicYear,
+                          semesterName: DatabaseService.semesterName,
+                        );
+                        ReportService.downloadDocument(
+                          content: html,
+                          fileName: 'كشف_طلاب_${course.code}.xls',
+                          mimeType: 'application/vnd.ms-excel',
+                        );
+                      },
+                      icon: const Icon(Icons.download_rounded, size: 17),
+                      label: const Text('1. تنزيل شيت طلاب المقرر'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                          backgroundColor: PremiumColors.isTeal),
+                      onPressed: () async {
+                        final content = await ReportService.pickFileContent();
+                        if (content != null && content.isNotEmpty) {
+                          textCtrl.text = content;
+                          final parsed =
+                              ReportService.parseCourseRosterStudentsFromText(
+                            rawText: content,
+                            targetCourse: course,
+                            existingStudents: allStudents,
+                          );
+                          setModalState(() => previewCount = parsed.length);
+                        }
+                      },
+                      icon: const Icon(Icons.upload_file_rounded, size: 17),
+                      label: const Text('2. رفع شيت المقرر بعد الإضافة'),
+                    ),
+                  ),
+                ],
+              ),
+              if (previewCount > 0) ...[
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.all(9),
+                  decoration: BoxDecoration(
+                    color: PremiumColors.successEmerald.withOpacity(0.14),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: PremiumColors.successEmerald),
+                  ),
+                  child: Text(
+                    '✅ تم التعرف على ($previewCount) طالب في كشف مقرر [${course.name}] وجاهزون للحفظ والربط.',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 12,
+                      color: PremiumColors.successEmerald,
+                    ),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 10),
+              TextField(
+                controller: textCtrl,
+                maxLines: 6,
+                decoration: const InputDecoration(
+                  hintText:
+                      'أو اكتب/الصق أسماء الطلاب الجدد هنا مباشرة (سطر لكل طالب — الاسم فقط أو الاسم ورقم الجلوس)...',
+                ),
+                onChanged: (v) {
+                  final parsed =
+                      ReportService.parseCourseRosterStudentsFromText(
+                    rawText: v,
+                    targetCourse: course,
+                    existingStudents: allStudents,
+                  );
+                  setModalState(() => previewCount = parsed.length);
+                },
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(
+                backgroundColor: PremiumColors.successEmerald),
+            onPressed: () {
+              final parsed = ReportService.parseCourseRosterStudentsFromText(
+                rawText: textCtrl.text,
+                targetCourse: course,
+                existingStudents: allStudents,
+              );
+              if (parsed.isNotEmpty) {
+                DatabaseService.importStudentsBatch(parsed, replaceAll: false);
+                onImported();
+                Navigator.pop(ctx);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                        '✅ تم تسجيل وربط (${parsed.length}) طالب بمقرر [${course.name}] بنجاح!'),
+                    backgroundColor: PremiumColors.successEmerald,
+                  ),
+                );
+              }
+            },
+            icon: const Icon(Icons.check_circle_rounded, size: 18),
+            label: const Text('حفظ وربط الطلاب بالمقرر'),
+          ),
+        ],
+      ),
+    ),
+  ).whenComplete(() => textCtrl.dispose());
 }
 
 /// 6. نافذة الفاحص الذكي وتشميع النتيجة (Pre-Lock Anomaly Audit & Lock)

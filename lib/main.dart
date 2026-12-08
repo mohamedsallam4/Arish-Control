@@ -762,7 +762,6 @@ class _ControlMainShellState extends State<ControlMainShell> {
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      // 1. شارة الصلاحية الحالية
                       Container(
                         padding: const EdgeInsets.symmetric(
                             horizontal: 10, vertical: 7),
@@ -778,8 +777,6 @@ class _ControlMainShellState extends State<ControlMainShell> {
                         ),
                       ),
                       const SizedBox(width: 8),
-
-                      // 2. تحديد وتعديل العام الجامعي
                       OutlinedButton.icon(
                         onPressed: (!DatabaseService.isResultLocked &&
                                 role.canEditStructure)
@@ -794,8 +791,6 @@ class _ControlMainShellState extends State<ControlMainShell> {
                         ),
                       ),
                       const SizedBox(width: 8),
-
-                      // 3. مدقق التخرج وإخلاء الطرف
                       FilledButton.tonalIcon(
                         style: FilledButton.styleFrom(
                           backgroundColor:
@@ -813,8 +808,6 @@ class _ControlMainShellState extends State<ControlMainShell> {
                                 fontSize: 11.5, fontWeight: FontWeight.bold)),
                       ),
                       const SizedBox(width: 8),
-
-                      // 4. بوابة أعضاء هيئة التدريس
                       FilledButton.tonalIcon(
                         style: FilledButton.styleFrom(
                           backgroundColor:
@@ -835,8 +828,6 @@ class _ControlMainShellState extends State<ControlMainShell> {
                                 fontSize: 11.5, fontWeight: FontWeight.bold)),
                       ),
                       const SizedBox(width: 8),
-
-                      // 5. الأرشيف السنوي المقفل
                       FilledButton.tonalIcon(
                         style: FilledButton.styleFrom(
                           backgroundColor:
@@ -858,8 +849,6 @@ class _ControlMainShellState extends State<ControlMainShell> {
                         ),
                       ),
                       const SizedBox(width: 8),
-
-                      // 6. وحدة التظلمات وإعادة الرصد
                       FilledButton.tonalIcon(
                         style: FilledButton.styleFrom(
                           backgroundColor:
@@ -877,8 +866,6 @@ class _ControlMainShellState extends State<ControlMainShell> {
                         ),
                       ),
                       const SizedBox(width: 8),
-
-                      // 7. المزامنة السحابية الحية Supabase
                       FilledButton.tonalIcon(
                         style: FilledButton.styleFrom(
                           backgroundColor: (isSupaConnected
@@ -909,8 +896,6 @@ class _ControlMainShellState extends State<ControlMainShell> {
                         ),
                       ),
                       const SizedBox(width: 8),
-
-                      // 8. محرك قواعد الرأفة
                       FilledButton.tonalIcon(
                         style: FilledButton.styleFrom(
                           backgroundColor:
@@ -929,8 +914,6 @@ class _ControlMainShellState extends State<ControlMainShell> {
                         ),
                       ),
                       const SizedBox(width: 8),
-
-                      // 9. الفاحص الذكي وتشميع / فك تشميع النتيجة
                       FilledButton.tonalIcon(
                         style: FilledButton.styleFrom(
                           backgroundColor:
@@ -957,8 +940,6 @@ class _ControlMainShellState extends State<ControlMainShell> {
                         ),
                       ),
                       const SizedBox(width: 8),
-
-                      // 10. سجل التدقيق والرقابة
                       OutlinedButton.icon(
                         onPressed: () => showAuditTrailDialog(
                           context: context,
@@ -969,8 +950,6 @@ class _ControlMainShellState extends State<ControlMainShell> {
                             style: TextStyle(fontSize: 11.5)),
                       ),
                       const SizedBox(width: 8),
-
-                      // 11. تصدير نسخة JSON احتياطية
                       OutlinedButton.icon(
                         onPressed: () => DatabaseService.exportDatabaseBackup(
                             _academicYear, _semesterName),
@@ -979,8 +958,6 @@ class _ControlMainShellState extends State<ControlMainShell> {
                             style: TextStyle(fontSize: 11.5)),
                       ),
                       const SizedBox(width: 8),
-
-                      // 11-ب. نسخة Google Drive السحابية (رفع تلقائي مباشر)
                       OutlinedButton.icon(
                         onPressed: () => showGoogleDriveSyncDialog(
                           context: context,
@@ -1004,8 +981,6 @@ class _ControlMainShellState extends State<ControlMainShell> {
                         ),
                       ),
                       const SizedBox(width: 8),
-
-                      // 12. استعادة نسخة JSON
                       OutlinedButton.icon(
                         onPressed: () => showRestoreBackupDialog(
                           context: context,
@@ -1018,8 +993,6 @@ class _ControlMainShellState extends State<ControlMainShell> {
                             style: TextStyle(fontSize: 11.5)),
                       ),
                       const SizedBox(width: 8),
-
-                      // 13. تبديل الكنترول / تسجيل الخروج
                       OutlinedButton.icon(
                         onPressed: widget.onLogout,
                         icon: const Icon(Icons.swap_horiz_rounded, size: 17),
@@ -1125,6 +1098,10 @@ class _ControlMainShellState extends State<ControlMainShell> {
             .join(' | ')
         : 'دفعة موحدة بدون تشعيب';
 
+    final freshCount =
+        _filteredStudents.where((s) => s.status == 'مستجد').length;
+    final retainedCount = _filteredStudents.length - freshCount;
+
     final avgLiveCgpa = _filteredStudents.isEmpty
         ? 0.0
         : _filteredStudents
@@ -1181,8 +1158,7 @@ class _ControlMainShellState extends State<ControlMainShell> {
             const SizedBox(width: 12),
             ControlKpiCard(
               title: 'حالة القيد والتخرج',
-              value:
-                  '${_filteredStudents.where((s) => s.status == "مستجد").length} مستجد',
+              value: '$freshCount مستجد | $retainedCount باقي',
               subtitle:
                   'الأرشيف: ${DatabaseService.getArchives().length} | التخرج: ${_settings.requiredGraduationHours}س',
               icon: Icons.verified_user_rounded,
@@ -1338,6 +1314,28 @@ class _ControlMainShellState extends State<ControlMainShell> {
                                       );
                                     },
                                   ),
+                                  IconButton(
+                                    tooltip:
+                                        'رفع شيت طلاب المقرر / إضافة طلاب من مستويات أخرى',
+                                    icon: const Icon(Icons.group_add_rounded,
+                                        size: 19,
+                                        color: PremiumColors.successEmerald),
+                                    onPressed: (DatabaseService
+                                                .isResultLocked ||
+                                            !DatabaseService
+                                                .activeRole.canEditStructure)
+                                        ? null
+                                        : () => showCourseRosterImportDialog(
+                                              context: context,
+                                              course: c,
+                                              allStudents: _students,
+                                              onImported: () {
+                                                setState(() =>
+                                                    _refreshDataFromDatabase());
+                                                _triggerAutoSyncIfEnabled();
+                                              },
+                                            ),
+                                  ),
                                   FilledButton.tonalIcon(
                                     onPressed: () {
                                       setState(() {
@@ -1452,7 +1450,7 @@ class _ControlMainShellState extends State<ControlMainShell> {
                                     fontWeight: FontWeight.bold, fontSize: 12),
                               ),
                               subtitle: Text(
-                                  'CGPA: ${summary.liveCgpa.toStringAsFixed(3)} • ${summary.standingLabel}',
+                                  'CGPA: ${summary.liveCgpa.toStringAsFixed(3)} • ${st.status} • ${summary.standingLabel}',
                                   style: const TextStyle(fontSize: 10.5)),
                               trailing: IconButton(
                                 icon: const Icon(Icons.edit_note_rounded,

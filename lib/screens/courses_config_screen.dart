@@ -4,7 +4,7 @@ import '../models/control_models.dart';
 import '../services/database_service.dart';
 import '../services/report_service.dart';
 import '../theme/premium_theme.dart';
-
+import '../dialogs/control_dialogs.dart';
 /// شاشة إعدادات المقررات الدراسية والفصول (إضافة، تعديل كامل التفاصيل، حذف، وفتح فصل جديد)
 class CoursesConfigScreen extends StatefulWidget {
   final bool isDark;
@@ -922,7 +922,26 @@ class _CoursesConfigScreenState extends State<CoursesConfigScreen> {
                               );
                             },
                             icon: const Icon(Icons.grid_on_rounded, size: 15),
-                            label: const Text('كشف الطلاب',
+                            label: const Text('تنزيل كشف الطلاب',
+                                style: TextStyle(fontSize: 11.5)),
+                          ),
+                          const SizedBox(width: 6),
+                          FilledButton.tonalIcon(
+                            style: FilledButton.styleFrom(
+                              backgroundColor:
+                                  PremiumColors.isTeal.withOpacity(0.16),
+                              foregroundColor: PremiumColors.isTeal,
+                            ),
+                            onPressed: canEdit
+                                ? () => showCourseRosterImportDialog(
+                                      context: context,
+                                      course: c,
+                                      allStudents: widget.students,
+                                      onImported: widget.onDatabaseChanged,
+                                    )
+                                : null,
+                            icon: const Icon(Icons.group_add_rounded, size: 16),
+                            label: const Text('رفع / إضافة طلاب للمقرر',
                                 style: TextStyle(fontSize: 11.5)),
                           ),
                           const SizedBox(width: 8),
