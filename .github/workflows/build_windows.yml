@@ -1,33 +1,36 @@
 name: Build Windows Desktop Release
 
 on:
-  push:
-    branches: [ main, master ]
-  workflow_dispatch:
+push:
+branches: [ main, master ]
+workflow_dispatch:
 
 jobs:
-  build_windows:
-    runs-on: windows-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+build_windows:
+runs-on: windows-latest
+steps:
+- name: Checkout repository
+uses: actions/checkout@v4
 
-      - name: Setup Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          channel: 'stable'
-          architecture: 'x64'
+  - name: Install unzip dependency
+    run: choco install unzip -y --no-progress
 
-      - name: Enable Windows Desktop & Get Dependencies
-        run: |
-          flutter config --enable-windows-desktop
-          flutter pub get
+  - name: Setup Flutter
+    uses: subosito/flutter-action@v2
+    with:
+      channel: 'stable'
+      architecture: 'x64'
 
-      - name: Build Windows Release Executable
-        run: flutter build windows --release
+  - name: Enable Windows Desktop & Get Dependencies
+    run: |
+      flutter config --enable-windows-desktop
+      flutter pub get
 
-      - name: Upload Windows Release Package
-        uses: actions/upload-artifact@v4
-        with:
-          name: Arish-Control-Windows-Desktop
-          path: build/windows/x64/runner/Release/
+  - name: Build Windows Release Executable
+    run: flutter build windows --release
+
+  - name: Upload Windows Release Package
+    uses: actions/upload-artifact@v4
+    with:
+      name: Arish-Control-Windows-Desktop
+      path: build/windows/x64/runner/Release/
