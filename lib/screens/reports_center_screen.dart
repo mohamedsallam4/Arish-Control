@@ -50,6 +50,14 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
   bool _publicSheetIncludeNames = true;
   bool _restartSequencePerCommittee = false;
 
+  // القراءة الحية المباشرة من DatabaseService لضمان انعكاس أي رصد جديد فوراً في جميع التقارير
+  List<CourseMetadata> get _liveCourses => DatabaseService.getCourses();
+  List<StudentRecord> get _liveAllStudents => DatabaseService.getStudents();
+  List<StudentRecord> get _liveFilteredStudents =>
+      DatabaseService.getStudents(department: widget.selectedDepartmentFilter);
+  Map<String, Map<int, GradeEntry>> get _liveGradesMap =>
+      DatabaseService.getAllGradesMap();
+
   String get _activeAcademicYear {
     final val = _academicYearController.text.trim();
     return val.isEmpty ? DatabaseService.academicYear : val;
@@ -281,7 +289,6 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
           final totalCap = calcTotalCapacity();
           final diff = totalStudents - totalCap;
 
-          // حساب المعاينة الفعلية لكل صف في القائمة
           int runningCursor = 0;
           final List<({int count, int startSeq, int endSeq})> previews = [];
           for (final r in rows) {
@@ -341,7 +348,6 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  // شريط مؤشرات المطابقة الحية
                   Container(
                     padding: const EdgeInsets.symmetric(
                         horizontal: 14, vertical: 10),
@@ -409,8 +415,6 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
                     ),
                   ),
                   const SizedBox(height: 10),
-
-                  // أزرار التحكم السريع
                   Wrap(
                     spacing: 8,
                     runSpacing: 8,
@@ -501,8 +505,6 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
                     ],
                   ),
                   const SizedBox(height: 10),
-
-                  // قائمة اللجان القابلة للتعديل
                   Expanded(
                     child: ListView.separated(
                       itemCount: rows.length,
@@ -526,7 +528,6 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
                           ),
                           child: Row(
                             children: [
-                              // رقم اللجنة وأزرار الترتيب
                               Column(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
@@ -578,8 +579,6 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
                                 ],
                               ),
                               const SizedBox(width: 10),
-
-                              // اسم اللجنة
                               Expanded(
                                 flex: 3,
                                 child: TextField(
@@ -593,8 +592,6 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
                                 ),
                               ),
                               const SizedBox(width: 8),
-
-                              // عدد الطلاب (سعة اللجنة)
                               SizedBox(
                                 width: 115,
                                 child: TextField(
@@ -616,8 +613,6 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
                                 ),
                               ),
                               const SizedBox(width: 8),
-
-                              // المقر / المبنى
                               Expanded(
                                 flex: 2,
                                 child: TextField(
@@ -630,8 +625,6 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
                                 ),
                               ),
                               const SizedBox(width: 8),
-
-                              // اختيار بداية الترقيم لهذه اللجنة (يبدأ من 1 أم يكمل)
                               InkWell(
                                 borderRadius: BorderRadius.circular(8),
                                 onTap: () {
@@ -686,8 +679,6 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
                                 ),
                               ),
                               const SizedBox(width: 8),
-
-                              // المعاينة الفعلية لنطاق الطلاب
                               Container(
                                 width: 135,
                                 padding: const EdgeInsets.symmetric(
@@ -722,7 +713,6 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
                                 ),
                               ),
                               const SizedBox(width: 4),
-
                               IconButton(
                                 tooltip: 'حذف هذه اللجنة',
                                 icon: const Icon(Icons.delete_outline_rounded,
@@ -804,32 +794,35 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
     });
   }
 
-  CourseMetadata get _activeCourse => widget.courses.firstWhere(
-        (c) => c.name == widget.selectedCourseName,
-        orElse: () => widget.courses.isNotEmpty
-            ? widget.courses.first
-            : CourseMetadata(
-                id: 'default',
-                name: 'لا توجد مقررات',
-                code: 'GEN',
-                creditHours: 3,
-                instructor: '',
-                departments: [],
-              ),
-      );
+  CourseMetadata get _activeCourse {
+    final list = _liveCourses;
+    return list.firstWhere(
+      (c) => c.name == widget.selectedCourseName,
+      orElse: () => list.isNotEmpty
+          ? list.first
+          : CourseMetadata(
+              id: 'default',
+              name: 'لا توجد مقررات',
+              code: 'GEN',
+              creditHours: 3,
+              instructor: '',
+              departments: [],
+            ),
+    );
+  }
 
   List<StudentRecord> get _activeCourseStudents {
-    if (widget.courses.isEmpty) return [];
-    return widget.filteredStudents
+    if (_liveCourses.isEmpty) return [];
+    return _liveFilteredStudents
         .where((s) => s.enrolledCourses.contains(_activeCourse.name))
         .toList()
       ..sort((a, b) => a.id.compareTo(b.id));
   }
 
   StudentRecord get _activeStudent {
-    final list = widget.filteredStudents.isNotEmpty
-        ? widget.filteredStudents
-        : widget.allStudents;
+    final list = _liveFilteredStudents.isNotEmpty
+        ? _liveFilteredStudents
+        : _liveAllStudents;
     if (list.isEmpty) {
       return StudentRecord(
         id: 0,
@@ -851,6 +844,11 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final liveCourses = _liveCourses;
+    final liveAllStudents = _liveAllStudents;
+    final liveFilteredStudents = _liveFilteredStudents;
+    final liveGradesMap = _liveGradesMap;
+
     final enrolled = _activeCourseStudents;
     final courseGrades =
         DatabaseService.getGradesForCourse(_activeCourse.name);
@@ -863,9 +861,9 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
     final validComm =
         _selectedCommitteeNumber <= totalComm ? _selectedCommitteeNumber : 0;
 
-    final studentChoices = widget.filteredStudents.isNotEmpty
-        ? widget.filteredStudents
-        : widget.allStudents;
+    final studentChoices = liveFilteredStudents.isNotEmpty
+        ? liveFilteredStudents
+        : liveAllStudents;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -881,13 +879,13 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
                   const Text('المقرر:',
                       style: TextStyle(fontWeight: FontWeight.bold)),
                   const SizedBox(width: 6),
-                  if (widget.courses.isNotEmpty)
+                  if (liveCourses.isNotEmpty)
                     DropdownButton<String>(
-                      value: widget.courses
+                      value: liveCourses
                               .any((c) => c.name == widget.selectedCourseName)
                           ? widget.selectedCourseName
-                          : widget.courses.first.name,
-                      items: widget.courses
+                          : liveCourses.first.name,
+                      items: liveCourses
                           .map((c) => DropdownMenuItem(
                                 value: c.name,
                                 child: Text('${c.code} - ${c.name}',
@@ -1247,8 +1245,8 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
                 isDark: widget.isDark,
                 onPrintPreview: () {
                   final html = ReportService.buildDeskSeatingSlipsHtml(
-                    students: widget.filteredStudents,
-                    courses: widget.courses,
+                    students: liveFilteredStudents,
+                    courses: liveCourses,
                     academicYear: _activeAcademicYear,
                     semesterName: DatabaseService.semesterName,
                     departmentFilter: widget.selectedDepartmentFilter,
@@ -1258,8 +1256,8 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
                 },
                 onDownloadWord: () {
                   final html = ReportService.buildDeskSeatingSlipsHtml(
-                    students: widget.filteredStudents,
-                    courses: widget.courses,
+                    students: liveFilteredStudents,
+                    courses: liveCourses,
                     academicYear: _activeAcademicYear,
                     semesterName: DatabaseService.semesterName,
                     departmentFilter: widget.selectedDepartmentFilter,
@@ -1273,8 +1271,8 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
                 },
                 onDownloadExcel: () {
                   final html = ReportService.buildDeskSeatingSlipsHtml(
-                    students: widget.filteredStudents,
-                    courses: widget.courses,
+                    students: liveFilteredStudents,
+                    courses: liveCourses,
                     academicYear: _activeAcademicYear,
                     semesterName: DatabaseService.semesterName,
                     departmentFilter: widget.selectedDepartmentFilter,
@@ -1300,8 +1298,8 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
                 onPrintPreview: () {
                   final html = ReportService.buildStudentTranscriptHtml(
                     student: _activeStudent,
-                    courses: widget.courses,
-                    gradesMap: widget.gradesMap,
+                    courses: liveCourses,
+                    gradesMap: liveGradesMap,
                     academicYear: _activeAcademicYear,
                     semesterName: DatabaseService.semesterName,
                   );
@@ -1310,8 +1308,8 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
                 onDownloadWord: () {
                   final html = ReportService.buildStudentTranscriptHtml(
                     student: _activeStudent,
-                    courses: widget.courses,
-                    gradesMap: widget.gradesMap,
+                    courses: liveCourses,
+                    gradesMap: liveGradesMap,
                     academicYear: _activeAcademicYear,
                     semesterName: DatabaseService.semesterName,
                   );
@@ -1324,8 +1322,8 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
                 onDownloadExcel: () {
                   final html = ReportService.buildStudentTranscriptHtml(
                     student: _activeStudent,
-                    courses: widget.courses,
-                    gradesMap: widget.gradesMap,
+                    courses: liveCourses,
+                    gradesMap: liveGradesMap,
                     academicYear: _activeAcademicYear,
                     semesterName: DatabaseService.semesterName,
                   );
@@ -1342,15 +1340,15 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
               ControlReportActionCard(
                 title: '6. جميع شهادات الطلاب دفعة واحدة',
                 subtitle:
-                    'توليد شهادات بيان الدرجات لكافة طلاب الشعبة (${widget.filteredStudents.length} طالب).',
+                    'توليد شهادات بيان الدرجات لكافة طلاب الشعبة (${liveFilteredStudents.length} طالب).',
                 icon: Icons.collections_bookmark_rounded,
                 accentColor: const Color(0xFF0284C7),
                 isDark: widget.isDark,
                 onPrintPreview: () {
                   final html = ReportService.buildAllStudentsTranscriptsHtml(
-                    students: widget.filteredStudents,
-                    courses: widget.courses,
-                    gradesMap: widget.gradesMap,
+                    students: liveFilteredStudents,
+                    courses: liveCourses,
+                    gradesMap: liveGradesMap,
                     academicYear: _activeAcademicYear,
                     semesterName: DatabaseService.semesterName,
                     departmentFilter: widget.selectedDepartmentFilter,
@@ -1359,9 +1357,9 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
                 },
                 onDownloadWord: () {
                   final html = ReportService.buildAllStudentsTranscriptsHtml(
-                    students: widget.filteredStudents,
-                    courses: widget.courses,
-                    gradesMap: widget.gradesMap,
+                    students: liveFilteredStudents,
+                    courses: liveCourses,
+                    gradesMap: liveGradesMap,
                     academicYear: _activeAcademicYear,
                     semesterName: DatabaseService.semesterName,
                     departmentFilter: widget.selectedDepartmentFilter,
@@ -1374,9 +1372,9 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
                 },
                 onDownloadExcel: () {
                   final html = ReportService.buildAllStudentsTranscriptsHtml(
-                    students: widget.filteredStudents,
-                    courses: widget.courses,
-                    gradesMap: widget.gradesMap,
+                    students: liveFilteredStudents,
+                    courses: liveCourses,
+                    gradesMap: liveGradesMap,
                     academicYear: _activeAcademicYear,
                     semesterName: DatabaseService.semesterName,
                     departmentFilter: widget.selectedDepartmentFilter,
@@ -1400,9 +1398,9 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
                 isDark: widget.isDark,
                 onPrintPreview: () {
                   final html = ReportService.buildTopStudentsExcelHtml(
-                    students: widget.allStudents,
-                    courses: widget.courses,
-                    gradesMap: widget.gradesMap,
+                    students: liveAllStudents,
+                    courses: liveCourses,
+                    gradesMap: liveGradesMap,
                     academicYear: _activeAcademicYear,
                     semesterName: DatabaseService.semesterName,
                     department: widget.selectedDepartmentFilter,
@@ -1411,9 +1409,9 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
                 },
                 onDownloadWord: () {
                   final html = ReportService.buildTopStudentsExcelHtml(
-                    students: widget.allStudents,
-                    courses: widget.courses,
-                    gradesMap: widget.gradesMap,
+                    students: liveAllStudents,
+                    courses: liveCourses,
+                    gradesMap: liveGradesMap,
                     academicYear: _activeAcademicYear,
                     semesterName: DatabaseService.semesterName,
                     department: widget.selectedDepartmentFilter,
@@ -1427,9 +1425,9 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
                 },
                 onDownloadExcel: () {
                   final html = ReportService.buildTopStudentsExcelHtml(
-                    students: widget.allStudents,
-                    courses: widget.courses,
-                    gradesMap: widget.gradesMap,
+                    students: liveAllStudents,
+                    courses: liveCourses,
+                    gradesMap: liveGradesMap,
                     academicYear: _activeAcademicYear,
                     semesterName: DatabaseService.semesterName,
                     department: widget.selectedDepartmentFilter,
@@ -1454,9 +1452,9 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
                 isDark: widget.isDark,
                 onPrintPreview: () {
                   final html = ReportService.buildCourseQualityAuditExcelHtml(
-                    courses: widget.courses,
-                    students: widget.allStudents,
-                    gradesMap: widget.gradesMap,
+                    courses: liveCourses,
+                    students: liveAllStudents,
+                    gradesMap: liveGradesMap,
                     academicYear: _activeAcademicYear,
                     semesterName: DatabaseService.semesterName,
                     department: widget.selectedDepartmentFilter,
@@ -1465,9 +1463,9 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
                 },
                 onDownloadWord: () {
                   final html = ReportService.buildCourseQualityAuditExcelHtml(
-                    courses: widget.courses,
-                    students: widget.allStudents,
-                    gradesMap: widget.gradesMap,
+                    courses: liveCourses,
+                    students: liveAllStudents,
+                    gradesMap: liveGradesMap,
                     academicYear: _activeAcademicYear,
                     semesterName: DatabaseService.semesterName,
                     department: widget.selectedDepartmentFilter,
@@ -1480,9 +1478,9 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
                 },
                 onDownloadExcel: () {
                   final html = ReportService.buildCourseQualityAuditExcelHtml(
-                    courses: widget.courses,
-                    students: widget.allStudents,
-                    gradesMap: widget.gradesMap,
+                    courses: liveCourses,
+                    students: liveAllStudents,
+                    gradesMap: liveGradesMap,
                     academicYear: _activeAcademicYear,
                     semesterName: DatabaseService.semesterName,
                     department: widget.selectedDepartmentFilter,
@@ -1508,9 +1506,9 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
                 isDark: widget.isDark,
                 onPrintPreview: () {
                   final html = ReportService.buildPublicAnnouncementHtml(
-                    students: widget.allStudents,
-                    courses: widget.courses,
-                    gradesMap: widget.gradesMap,
+                    students: liveAllStudents,
+                    courses: liveCourses,
+                    gradesMap: liveGradesMap,
                     academicYear: _activeAcademicYear,
                     semesterName: DatabaseService.semesterName,
                     departmentFilter: widget.selectedDepartmentFilter,
@@ -1520,9 +1518,9 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
                 },
                 onDownloadWord: () {
                   final html = ReportService.buildPublicAnnouncementHtml(
-                    students: widget.allStudents,
-                    courses: widget.courses,
-                    gradesMap: widget.gradesMap,
+                    students: liveAllStudents,
+                    courses: liveCourses,
+                    gradesMap: liveGradesMap,
                     academicYear: _activeAcademicYear,
                     semesterName: DatabaseService.semesterName,
                     departmentFilter: widget.selectedDepartmentFilter,
@@ -1537,9 +1535,9 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
                 },
                 onDownloadExcel: () {
                   final html = ReportService.buildPublicAnnouncementHtml(
-                    students: widget.allStudents,
-                    courses: widget.courses,
-                    gradesMap: widget.gradesMap,
+                    students: liveAllStudents,
+                    courses: liveCourses,
+                    gradesMap: liveGradesMap,
                     academicYear: _activeAcademicYear,
                     semesterName: DatabaseService.semesterName,
                     departmentFilter: widget.selectedDepartmentFilter,
@@ -1609,9 +1607,9 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
                 onPrintPreview: () {
                   final html =
                       ReportService.buildFacultyCouncilExecutiveSummaryHtml(
-                    students: widget.allStudents,
-                    courses: widget.courses,
-                    gradesMap: widget.gradesMap,
+                    students: liveAllStudents,
+                    courses: liveCourses,
+                    gradesMap: liveGradesMap,
                     academicYear: _activeAcademicYear,
                     semesterName: DatabaseService.semesterName,
                   );
@@ -1620,9 +1618,9 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
                 onDownloadWord: () {
                   final html =
                       ReportService.buildFacultyCouncilExecutiveSummaryHtml(
-                    students: widget.allStudents,
-                    courses: widget.courses,
-                    gradesMap: widget.gradesMap,
+                    students: liveAllStudents,
+                    courses: liveCourses,
+                    gradesMap: liveGradesMap,
                     academicYear: _activeAcademicYear,
                     semesterName: DatabaseService.semesterName,
                   );
@@ -1635,9 +1633,9 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
                 onDownloadExcel: () {
                   final html =
                       ReportService.buildFacultyCouncilExecutiveSummaryHtml(
-                    students: widget.allStudents,
-                    courses: widget.courses,
-                    gradesMap: widget.gradesMap,
+                    students: liveAllStudents,
+                    courses: liveCourses,
+                    gradesMap: liveGradesMap,
                     academicYear: _activeAcademicYear,
                     semesterName: DatabaseService.semesterName,
                   );
@@ -1660,8 +1658,8 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
                 isDark: widget.isDark,
                 onPrintPreview: () {
                   final html = ReportService.buildCoursesCatalogPdfStyledHtml(
-                    courses: widget.courses,
-                    students: widget.allStudents,
+                    courses: liveCourses,
+                    students: liveAllStudents,
                     academicYear: _activeAcademicYear,
                     semesterName: DatabaseService.semesterName,
                     department: widget.selectedDepartmentFilter,
@@ -1671,8 +1669,8 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
                 onDownloadWord: () {
                   final safeYear = _activeAcademicYear.replaceAll('/', '_');
                   final html = ReportService.buildCoursesCatalogPdfStyledHtml(
-                    courses: widget.courses,
-                    students: widget.allStudents,
+                    courses: liveCourses,
+                    students: liveAllStudents,
                     academicYear: _activeAcademicYear,
                     semesterName: DatabaseService.semesterName,
                     department: widget.selectedDepartmentFilter,
@@ -1687,8 +1685,8 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
                 onDownloadExcel: () {
                   final safeYear = _activeAcademicYear.replaceAll('/', '_');
                   final html = ReportService.buildCoursesCatalogPdfStyledHtml(
-                    courses: widget.courses,
-                    students: widget.allStudents,
+                    courses: liveCourses,
+                    students: liveAllStudents,
                     academicYear: _activeAcademicYear,
                     semesterName: DatabaseService.semesterName,
                     department: widget.selectedDepartmentFilter,
@@ -1752,15 +1750,15 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
               ControlReportActionCard(
                 title: '14. شيت النتيجة النهائي الشامل',
                 subtitle:
-                    'شيت النتيجة المجمع لكافة المقررات والأعمدة التفصيلية والـ GPA و CGPA.',
+                    'شيت النتيجة المجمع لكافة المقررات والأعمدة التفصيلية والـ GPA و CGPA بالمعادلات الحية.',
                 icon: Icons.table_chart_rounded,
                 accentColor: PremiumColors.academicGold,
                 isDark: widget.isDark,
                 onPrintPreview: () {
                   final html = ReportService.buildMasterResultExcelHtml(
-                    students: widget.allStudents,
-                    courses: widget.courses,
-                    gradesMap: widget.gradesMap,
+                    students: liveAllStudents,
+                    courses: liveCourses,
+                    gradesMap: liveGradesMap,
                     academicYear: _activeAcademicYear,
                     semesterName: DatabaseService.semesterName,
                     department: widget.selectedDepartmentFilter,
@@ -1769,9 +1767,9 @@ class _ReportsCenterScreenState extends State<ReportsCenterScreen> {
                 },
                 onDownloadWord: () {
                   final html = ReportService.buildMasterResultExcelHtml(
-                    students: widget.allStudents,
-                    courses: widget.courses,
-                    gradesMap: widget.gradesMap,
+                    students: liveAllStudents,
+                    courses: liveCourses,
+                    gradesMap: liveGradesMap,
                     academicYear: _activeAcademicYear,
                     semesterName: DatabaseService.semesterName,
                     department: widget.selectedDepartmentFilter,

@@ -7,6 +7,18 @@ import '../theme/control_logos.dart';
 class ReportService {
   static InstitutionSettings get _cfg => DatabaseService.settings;
 
+  /// تحويل رقم العمود (1-based: 1 -> A, 27 -> AA) إلى رمز عمود Excel القياسي
+  static String _excelColLetter(int colIndex1Based) {
+    int dividend = colIndex1Based;
+    String columnName = '';
+    while (dividend > 0) {
+      int modulo = (dividend - 1) % 26;
+      columnName = String.fromCharCode(65 + modulo) + columnName;
+      dividend = (dividend - modulo) ~/ 26;
+    }
+    return columnName;
+  }
+
   /// بناء ترويسة المستند المتوافقة 100% مع Microsoft Word (Print Layout + A4 + RTL) ومتصفحات الطباعة PDF
   static String _buildWordCompatibleDocHead({
     required String title,
@@ -90,7 +102,6 @@ class ReportService {
   }
 
   /// تحويل أي تقرير منسق بصيغة PDF/Word ليفتح في Microsoft Excel كـ MHTML Single-File Spreadsheet
-  /// مع تضمين صور الشعارات والـ QR Code بصيغة PNG حقيقية وتوحيد شبكة الأعمدة لتطابق الـ PDF تماماً
   static String wrapForExcelXls(
     String pdfStyledHtml, {
     String sheetName = 'تقرير الكنترول',
@@ -110,7 +121,6 @@ class ReportService {
 
     var html = pdfStyledHtml;
 
-    // 1. حقن تعريفات ورقة عمل Microsoft Excel وتوجيه الكتابة من اليمين إلى اليسار (RTL)
     html = html.replaceFirst(
       'xmlns:w="urn:schemas-microsoft-com:office:word"',
       'xmlns:w="urn:schemas-microsoft-com:office:word"\n      xmlns:x="urn:schemas-microsoft-com:office:excel"',
@@ -142,17 +152,14 @@ class ReportService {
       html = html.replaceFirst('</head>', '$excelXmlBlock\n</head>');
     }
 
-    // 2. حذف أكواد السكربت الخاصة بالمتصفح
     html = html.replaceAll(RegExp(r'<script>.*?</script>', dotAll: true), '');
 
-    // 3. إعادة بناء ترويسة التقرير الرسمية لتكون متوافقة 100% مع خلايا Excel دون انزياح الشعارات
     html = _transformOfficialHeaderForExcel(
       html,
       arishUrl: arishUrl,
       fciUrl: fciUrl,
     );
 
-    // 4. استبدال أي صور شعارات متبقية بروابط MHTML الداخلية المرفقة في نفس الملف
     html = html.replaceAllMapped(
       RegExp(r'<img\b[^>]*class="arish-univ-logo-img"[^>]*>',
           caseSensitive: false),
@@ -166,7 +173,6 @@ class ReportService {
           '<img width="60" height="60" src="$fciUrl" style="width:60px; height:60px;" />',
     );
 
-    // 5. تحويل أي SVG خاص برموز التحقق QR Code إلى صورة PNG حقيقية مرفقة في MHTML
     final List<({String fileName, String base64})> qrAttachments = [];
     int qrCounter = 0;
     html = html.replaceAllMapped(
@@ -185,8 +191,6 @@ class ReportService {
       },
     );
 
-    // 6. توحيد كافة الجداول الفرعية داخل التقرير في شبكة أعمدة واحدة (Single Unified Grid)
-    // بعرض عريض 1060px (أو 1240px للأفقي) ليطابق معاينة المتصفح والـ PDF بالكامل
     html = _unifyReportTablesForExcel(
       html,
       targetWidthPx: isLandscape ? 1240.0 : 1060.0,
@@ -195,7 +199,6 @@ class ReportService {
     html = html.replaceAll(
         '<br clear="all" class="word-page-break" />', '<br /><br />');
 
-    // 7. بناء حزمة MHTML القياسية (multipart/related) شاملة ملف HTML وصور PNG المرفقة
     final mhtml = StringBuffer();
     mhtml.writeln('MIME-Version: 1.0');
     mhtml.writeln('X-Document-Type: Worksheet');
@@ -209,7 +212,6 @@ class ReportService {
     mhtml.writeln(html);
     mhtml.writeln('');
 
-    // إرفاق شعار الجامعة
     mhtml.writeln('--$boundary');
     mhtml.writeln('Content-Location: $arishUrl');
     mhtml.writeln('Content-Transfer-Encoding: base64');
@@ -218,7 +220,6 @@ class ReportService {
     mhtml.writeln(_chunkBase64Lines(arishBin.base64));
     mhtml.writeln('');
 
-    // إرفاق شعار الكلية
     mhtml.writeln('--$boundary');
     mhtml.writeln('Content-Location: $fciUrl');
     mhtml.writeln('Content-Transfer-Encoding: base64');
@@ -227,11 +228,10 @@ class ReportService {
     mhtml.writeln(_chunkBase64Lines(fciBin.base64));
     mhtml.writeln('');
 
-    // إرفاق صور QR إن وجدت
     for (final qr in qrAttachments) {
       mhtml.writeln('--$boundary');
-      mhtml.writeln(
-          'Content-Location: file:///C:/arish_control/${qr.fileName}');
+      mhtml
+          .writeln('Content-Location: file:///C:/arish_control/${qr.fileName}');
       mhtml.writeln('Content-Transfer-Encoding: base64');
       mhtml.writeln('Content-Type: image/png');
       mhtml.writeln('');
@@ -243,8 +243,6 @@ class ReportService {
     return mhtml.toString();
   }
 
-  /// تحويل ترويسة ControlLogos.buildOfficialHeaderHtml إلى ترويسة متطابقة 100% مع معاينة المتصفح والـ PDF
-  /// بحيث يكون شعار الجامعة في أقصى اليمين وشعار الكلية في أقصى اليسار والعنوان والشارة في المنتصف
   static String _transformOfficialHeaderForExcel(
     String html, {
     required String arishUrl,
@@ -258,19 +256,18 @@ class ReportService {
 
     return html.replaceAllMapped(headerTableRegex, (match) {
       final rawHeader = match.group(0) ?? '';
-      final tdMatches = RegExp(r'<td\b[^>]*>(.*?)</td>',
-              dotAll: true, caseSensitive: false)
-          .allMatches(rawHeader)
-          .toList();
+      final tdMatches =
+          RegExp(r'<td\b[^>]*>(.*?)</td>', dotAll: true, caseSensitive: false)
+              .allMatches(rawHeader)
+              .toList();
       if (tdMatches.length < 3) return rawHeader;
 
       final centerTd = tdMatches[1].group(1) ?? '';
 
-      // استخراج الأسطر النصية من العمود الأوسط
       String levelLine = 'كنترول ${_cfg.levelNameAr} - الساعات المعتمدة';
-      final levelMatch = RegExp(r'<div[^>]*font-size:10\.5pt[^>]*>(.*?)</div>',
-              dotAll: true)
-          .firstMatch(centerTd);
+      final levelMatch =
+          RegExp(r'<div[^>]*font-size:10\.5pt[^>]*>(.*?)</div>', dotAll: true)
+              .firstMatch(centerTd);
       if (levelMatch != null) levelLine = levelMatch.group(1)!.trim();
 
       String titleLine = '';
@@ -307,8 +304,6 @@ class ReportService {
           ? '<span style="color:#0D9488; font-weight:bold; font-size:9.5pt;">$subTitleLine</span> — <span style="color:#475569; font-weight:bold; font-size:9pt;">$termLine</span>'
           : '<span style="color:#475569; font-weight:bold; font-size:9.5pt;">$termLine</span>';
 
-      // توزيع الأعمدة بحيث يوضع كل شعار في منتصف عمود مؤسسته (8% هامش + 8% شعار + 8% هامش = 24% لكل جانب)
-      // ليظهر كل شعار في المنتصف تماماً فوق مسمى الجامعة ومسمى الكلية مثل الـ PDF
       return '''
 <table class="excel-official-hdr" width="100%" dir="rtl" style="width:100%; border-collapse:collapse;">
   <tr style="height:34px;">
@@ -369,13 +364,10 @@ class ReportService {
     return sb.toString().trimRight();
   }
 
-  /// توحيد الجداول المتعددة داخل كل إطار تقرير إلى شبكة أعمدة واحدة (Single Unified Grid)
-  /// بحيث يحافظ Excel على عرض كل عمود بالبكسل كما هو في نسخة الـ PDF بالضبط
   static String _unifyReportTablesForExcel(
     String html, {
     double targetWidthPx = 1060.0,
   }) {
-    // 1. إذا كان التقرير ملفوفاً في إطار خارجي من نوع <table class="...-frame"...><tbody><tr><td class="...-body"> ... </td></tr></tbody></table>
     final outerFrameRegex = RegExp(
       r'<table\b[^>]*class="([^"]*(?:frame|cert-frame|sheet-frame)[^"]*)"[^>]*>\s*<tbody>\s*<tr>\s*<td\b[^>]*class="[^"]*body[^"]*"[^>]*>(.*?)</td>\s*</tr>\s*</tbody>\s*</table>',
       dotAll: true,
@@ -395,7 +387,6 @@ class ReportService {
       });
     }
 
-    // 2. إذا كان التقرير ملفوفاً في <div class="report-frame" dir="rtl"> ... </div>
     final divFrameRegex = RegExp(
       r'<div\b[^>]*class="report-frame"[^>]*>(.*?)</div>\s*(?=<br|<div\b[^>]*class="report-frame"|</div>\s*</body>)',
       dotAll: true,
@@ -414,7 +405,6 @@ class ReportService {
       });
     }
 
-    // 3. تقارير البطاقات (cards-layout-table): تحويل النسب المئوية إلى بكسل صريح
     return html.replaceAllMapped(
       RegExp(r'<(th|td)([^>]*?)\bwidth="(\d+(?:\.\d+)?)%"([^>]*)>',
           caseSensitive: false),
@@ -423,8 +413,7 @@ class ReportService {
         final before = match.group(2) ?? '';
         final pct = double.tryParse(match.group(3) ?? '10') ?? 10.0;
         final after = match.group(4) ?? '';
-        final pxWidth =
-            ((pct / 100.0) * targetWidthPx).round().clamp(34, 540);
+        final pxWidth = ((pct / 100.0) * targetWidthPx).round().clamp(34, 540);
         return '<$tag$before width="$pxWidth" style="width:${pxWidth}px;"$after>';
       },
     );
@@ -448,14 +437,13 @@ class ReportService {
     final matches = tableRegex.allMatches(innerHtml).toList();
     if (matches.isEmpty) return innerHtml;
 
-    // تحليل كل جدول فرعي واستخراج صفوفه ونطاقات النسب المئوية لكل خلية
     final List<
         ({
           String tableClass,
           String tableStyle,
           List<List<_ExcelGridCell>> rows
         })> parsedTables = [];
-    final Set<int> breakpointsInt = {0, 1000}; // مقاسة بالألف (0.1% دقة)
+    final Set<int> breakpointsInt = {0, 1000};
 
     for (final tm in matches) {
       final tAttrs = tm.group(1) ?? '';
@@ -473,7 +461,6 @@ class ReportService {
       final trMatches = trRegex.allMatches(tBody).toList();
       if (trMatches.isEmpty) continue;
 
-      // تتبع الخلايا الممتدة رأسياً (rowspan) ونطاقات الأعمدة الورقية للجدول
       final Map<int, ({int remaining, int end})> activeRowSpans = {};
       List<({int start, int end})> leafIntervals = [];
       final List<List<_ExcelGridCell>> tableRows = [];
@@ -484,7 +471,6 @@ class ReportService {
         final cMatches = cellRegex.allMatches(trInner).toList();
         if (cMatches.isEmpty) continue;
 
-        // حساب الفتحات المتاحة في هذا الصف بعد استبعاد الخلايا الممتدة من صفوف سابقة
         final List<({int start, int end})> freeSlots = [];
         int scan = 0;
         final sortedBlocked = activeRowSpans.keys.toList()..sort();
@@ -498,7 +484,6 @@ class ReportService {
           freeSlots.add((start: scan, end: 1000));
         }
 
-        // استخراج أوزان النسب المئوية لخلايا الصف الحالي
         final List<int?> rawWidthsPermille = [];
         int explicitSum = 0;
         int unspecifiedCount = 0;
@@ -539,11 +524,11 @@ class ReportService {
             }
             final slotEnd =
                 slotIdx < freeSlots.length ? freeSlots[slotIdx].end : 1000;
-            final w = (cIdx == cMatches.length - 1 &&
-                    slotIdx == freeSlots.length - 1)
-                ? (slotEnd - cursor)
-                : (rawWidthsPermille[cIdx] ?? defaultEach)
-                    .clamp(10, slotEnd - cursor);
+            final w =
+                (cIdx == cMatches.length - 1 && slotIdx == freeSlots.length - 1)
+                    ? (slotEnd - cursor)
+                    : (rawWidthsPermille[cIdx] ?? defaultEach)
+                        .clamp(10, slotEnd - cursor);
             final endPos = (cursor + w).clamp(cursor + 10, 1000);
 
             final cm = cMatches[cIdx];
@@ -575,19 +560,28 @@ class ReportService {
           if (rIdx == 0) {
             leafIntervals = List.from(rowIntervals);
           } else if (rowIntervals.isNotEmpty && leafIntervals.isNotEmpty) {
-            // تحديث النطاقات الورقية إذا قام صف ترويسة ثانٍ بتقسيم خلية أب ذات colspan
-            final int subStart = rowIntervals.first.start;
-            final int subEnd = rowIntervals.last.end;
-            final parentIdx = leafIntervals.indexWhere(
-                (iv) => iv.start == subStart && iv.end == subEnd);
-            if (parentIdx != -1) {
-              leafIntervals.replaceRange(
-                  parentIdx, parentIdx + 1, rowIntervals);
+            for (final iv in rowIntervals) {
+              final parentIdx = leafIntervals.indexWhere((p) =>
+                  iv.start >= p.start &&
+                  iv.end <= p.end &&
+                  (iv.start != p.start || iv.end != p.end));
+              if (parentIdx != -1) {
+                final parent = leafIntervals[parentIdx];
+                final replacement = <({int start, int end})>[];
+                if (iv.start > parent.start) {
+                  replacement.add((start: parent.start, end: iv.start));
+                }
+                replacement.add(iv);
+                if (iv.end < parent.end) {
+                  replacement.add((start: iv.end, end: parent.end));
+                }
+                leafIntervals.replaceRange(
+                    parentIdx, parentIdx + 1, replacement);
+              }
             }
           }
         } else if (leafIntervals.isNotEmpty &&
             cMatches.length == leafIntervals.length) {
-          // وراثة نفس أبعاد الأعمدة الورقية من صفوف الترويسة <thead>
           for (int cIdx = 0; cIdx < cMatches.length; cIdx++) {
             final iv = leafIntervals[cIdx];
             final cm = cMatches[cIdx];
@@ -602,7 +596,6 @@ class ReportService {
             ));
           }
         } else {
-          // توزيع متساوٍ للخلايا
           final int count = cMatches.length;
           for (int cIdx = 0; cIdx < count; cIdx++) {
             final startP = (cIdx * 1000) ~/ count;
@@ -622,7 +615,6 @@ class ReportService {
           }
         }
 
-        // تحديث عدادات rowspan للسطر التالي
         final expired = <int>[];
         final updatedSpans = <int, ({int remaining, int end})>{};
         activeRowSpans.forEach((k, v) {
@@ -650,7 +642,6 @@ class ReportService {
     }
 
     final sortedBp = breakpointsInt.toList()..sort();
-    // دمج النقاط المتقاربة جداً (< 1.5%) لتفادي الأعمدة المجهرية
     final List<int> cleanBp = [0];
     for (final bp in sortedBp) {
       if (bp == 0 || bp == 1000) continue;
@@ -675,6 +666,7 @@ class ReportService {
 
     final int totalAtomicCols = cleanBp.length - 1;
     final int tablePx = targetWidthPx.round();
+    int currentExcelRow = 1;
     final out = StringBuffer();
     out.writeln(
         '<table dir="rtl" width="$tablePx" cellpadding="0" cellspacing="0" style="width:${tablePx}px; border-collapse:collapse; border:$borderStyle; background-color:#FFFFFF;">');
@@ -691,10 +683,10 @@ class ReportService {
     for (int tIdx = 0; tIdx < parsedTables.length; tIdx++) {
       final tbl = parsedTables[tIdx];
 
-      // إضافة صف فاصل أنيق بين أقسام التقرير داخل الجدول الموحد
       if (tIdx > 0) {
         out.writeln(
             '<tr style="height:8px;"><td colspan="$totalAtomicCols" style="border:none; height:8px; padding:0;"></td></tr>');
+        currentExcelRow++;
       }
 
       for (final row in tbl.rows) {
@@ -704,7 +696,6 @@ class ReportService {
             tbl.tableClass.contains('signatures-table');
 
         if (isSignatureRow) {
-          // فصل التوقيعات السفلية إلى صفّين متوازنين ومريحين مع مساحة كافية للمسمى الوظيفي وخط التوقيع
           out.writeln('<tr style="height:42px;">');
           for (final cell in row) {
             final startIdx = snapToBp(cell.startPermille);
@@ -724,6 +715,7 @@ class ReportService {
                 '<td$colspanAttr align="center" valign="middle" style="$boxCss text-align:center; vertical-align:middle; font-weight:bold; font-size:10pt; color:#0F172A; padding:8px 6px 4px 6px;">$titleOnly</td>');
           }
           out.writeln('</tr>');
+          currentExcelRow++;
 
           out.writeln('<tr style="height:32px;">');
           for (final cell in row) {
@@ -742,11 +734,14 @@ class ReportService {
                 '<td$colspanAttr align="center" valign="middle" style="$boxCss text-align:center; vertical-align:middle; font-weight:bold; font-size:9.5pt; color:#475569; padding:4px 6px 10px 6px;">$bottomContent</td>');
           }
           out.writeln('</tr>');
+          currentExcelRow++;
           continue;
         }
 
         final trAttrs = row.first.trAttrs;
         out.writeln('<tr$trAttrs>');
+
+        final List<int> renderedStartCols = [];
 
         for (final cell in row) {
           final startIdx = snapToBp(cell.startPermille);
@@ -754,11 +749,30 @@ class ReportService {
               snapToBp(cell.endPermille).clamp(startIdx + 1, totalAtomicCols);
           final colspan = endIdx - startIdx;
 
-          // تنظيف خصائص width/colspan القديمة وإضافة الأبعاد الدقيقة
+          // حقن معادلة Excel الفعلية باستخدام الحروف الدقيقة للأعمدة السابقة في نفس الصف
+          final sumPrevMatch =
+              RegExp(r'\bdata-excel-sum-prev="(\d+)"').firstMatch(cell.attrs);
+          String formulaAttr = '';
+          if (sumPrevMatch != null) {
+            final prevCount = int.tryParse(sumPrevMatch.group(1) ?? '2') ?? 2;
+            if (renderedStartCols.length >= prevCount) {
+              final targetCols = renderedStartCols
+                  .sublist(renderedStartCols.length - prevCount)
+                  .map((cIdx) => '${_excelColLetter(cIdx + 1)}$currentExcelRow')
+                  .join(',');
+              formulaAttr =
+                  ' x:fmla="=IF(COUNT($targetCols)=0,&quot;&quot;,SUM($targetCols))"';
+            }
+          }
+
           var cleanedAttrs = cell.attrs
               .replaceAll(RegExp(r'\bwidth="[^"]*"', caseSensitive: false), '')
               .replaceAll(
                   RegExp(r'\bcolspan="[^"]*"', caseSensitive: false), '')
+              .replaceAll(
+                  RegExp(r'\bdata-excel-sum-prev="[^"]*"',
+                      caseSensitive: false),
+                  '')
               .trim();
 
           final colspanAttr = colspan > 1 ? ' colspan="$colspan"' : '';
@@ -766,7 +780,6 @@ class ReportService {
               RegExp(r'class="([^"]*)"').firstMatch(cleanedAttrs)?.group(1) ??
                   '';
 
-          // حقن أنماط حدود الجدول الفرعي على الخلايا لأنها أصبحت ضمن الجدول الموحد
           String inheritedCss = '';
           if (tbl.tableClass.contains('main-table') ||
               tbl.tableClass.contains('grades-table') ||
@@ -812,8 +825,8 @@ class ReportService {
 
           if (inheritedCss.isNotEmpty) {
             if (cleanedAttrs.contains('style="')) {
-              cleanedAttrs = cleanedAttrs.replaceFirst(
-                  'style="', 'style="$inheritedCss ');
+              cleanedAttrs =
+                  cleanedAttrs.replaceFirst('style="', 'style="$inheritedCss ');
             } else {
               cleanedAttrs = '$cleanedAttrs style="$inheritedCss"'.trim();
             }
@@ -821,9 +834,11 @@ class ReportService {
 
           final attrStr = cleanedAttrs.isNotEmpty ? ' $cleanedAttrs' : '';
           out.writeln(
-              '<${cell.tag}$colspanAttr$attrStr>${cell.content}</${cell.tag}>');
+              '<${cell.tag}$colspanAttr$formulaAttr$attrStr>${cell.content}</${cell.tag}>');
+          renderedStartCols.add(startIdx);
         }
         out.writeln('</tr>');
+        currentExcelRow++;
       }
     }
 
@@ -831,7 +846,6 @@ class ReportService {
     return out.toString();
   }
 
-  /// مولد رمز تحقق QR Code (Vector SVG) حتمي يعمل أوفلاين 100% داخل الشهادات وبطاقات الجلوس ومحاضر التظلمات
   static String buildVerificationQrSvg(String payload, {int size = 58}) {
     const int grid = 21;
     final List<List<bool>> matrix =
@@ -887,7 +901,6 @@ class ReportService {
     return sb.toString();
   }
 
-  /// تنسيق خانة التحريري أو الحالة الخاصة للائحة الساعات المعتمدة (غ / IC / W / م.غ)
   static String _formatWrittenCell(GradeEntry? g, {String emptyFallback = ''}) {
     if (g == null) return emptyFallback;
     if (g.isAbsent) return 'غ';
@@ -897,7 +910,6 @@ class ReportService {
     return g.written60?.toStringAsFixed(0) ?? emptyFallback;
   }
 
-  /// تقسيم الطلاب على اللجان وفق سعة واسم كل لجنة على حدة (Variable-Capacity Committees)
   static List<CommitteeDistributionSlice> computeCommitteeSlices({
     required List<StudentRecord> students,
     List<ExamHallConfig>? committees,
@@ -987,7 +999,7 @@ class ReportService {
   }
 
   // =========================================================================
-  // 1. كشف حضور وانصراف اللجان (Executive Committee Attendance & Exit Sheet)
+  // 1. كشف حضور وانصراف اللجان
   // =========================================================================
   static String buildAttendanceCommitteeHtml({
     required CourseMetadata course,
@@ -1078,7 +1090,8 @@ class ReportService {
           '<td width="18%">طلاب اللجنة: <span>${committeeStudents.length}</span> طالب</td>');
       sb.writeln('</tr></table>');
 
-      sb.writeln('<table class="main-table" width="100%" dir="rtl"><thead><tr>');
+      sb.writeln(
+          '<table class="main-table" width="100%" dir="rtl"><thead><tr>');
       sb.writeln('<th width="5%" class="col-seq">م</th>');
       sb.writeln('<th width="11%" class="col-id">رقم الجلوس</th>');
       sb.writeln(
@@ -1094,8 +1107,7 @@ class ReportService {
         final st = committeeStudents[i];
         final bool startFromOne =
             restartSequencePerCommittee || slice.restartSequenceFromOne;
-        final overallSeq =
-            startFromOne ? (i + 1) : (slice.startIndex + i + 1);
+        final overallSeq = startFromOne ? (i + 1) : (slice.startIndex + i + 1);
         final rowBg = (i % 2 == 1) ? ' style="background-color:#F8FAFC;"' : '';
         sb.writeln('<tr$rowBg>');
         sb.writeln('<td class="col-seq">$overallSeq</td>');
@@ -1211,21 +1223,34 @@ class ReportService {
       final g = courseGrades[st.id];
       final hasCw = g != null && g.hasCoursework;
       final rowBg = (i % 2 == 1) ? ' style="background-color:#F8FAFC;"' : '';
+      final attText = (includeGrades && g != null && g.attendance5 != null)
+          ? g.attendance5!.toStringAsFixed(0)
+          : '';
+      final pracText = (includeGrades && g != null && g.practical10 != null)
+          ? g.practical10!.toStringAsFixed(0)
+          : '';
+      final midText = (includeGrades && g != null && g.midterm15 != null)
+          ? g.midterm15!.toStringAsFixed(0)
+          : '';
+      final oralText = (includeGrades && g != null && g.oral10 != null)
+          ? g.oral10!.toStringAsFixed(0)
+          : '';
+      final totText = (includeGrades && hasCw)
+          ? g.courseworkTotal40
+              .toStringAsFixed(1)
+              .replaceAll(RegExp(r'\.0$'), '')
+          : '';
+
       sb.writeln('<tr$rowBg>');
       sb.writeln('<td class="col-seq">${i + 1}</td>');
       sb.writeln('<td class="col-name">${st.name}</td>');
       sb.writeln('<td class="col-level">${st.levelLabel}</td>');
       sb.writeln('<td class="col-id">${st.id}</td>');
-      sb.writeln(
-          '<td>${includeGrades && g?.attendance5 != null ? g!.attendance5!.toStringAsFixed(1) : ""}</td>');
-      sb.writeln(
-          '<td>${includeGrades && g?.practical10 != null ? g!.practical10!.toStringAsFixed(1) : ""}</td>');
-      sb.writeln(
-          '<td>${includeGrades && g?.midterm15 != null ? g!.midterm15!.toStringAsFixed(1) : ""}</td>');
-      sb.writeln(
-          '<td>${includeGrades && g?.oral10 != null ? g!.oral10!.toStringAsFixed(1) : ""}</td>');
-      sb.writeln(
-          '<td class="col-tot">${includeGrades && hasCw ? g.courseworkTotal40.toStringAsFixed(1) : ""}</td>');
+      sb.writeln('<td>$attText</td>');
+      sb.writeln('<td>$pracText</td>');
+      sb.writeln('<td>$midText</td>');
+      sb.writeln('<td>$oralText</td>');
+      sb.writeln('<td class="col-tot" data-excel-sum-prev="4">$totText</td>');
       sb.writeln('</tr>');
     }
     sb.writeln('</tbody></table>');
@@ -1303,13 +1328,6 @@ class ReportService {
   .col-level { color: #475569; font-weight: 600; }
   .col-cw { background-color: #F0F9FF; font-weight: bold; }
   .col-tot { background-color: #FEF9C3; font-weight: 900; color: #854D0E; font-size: 10pt; }
-  .col-grd { font-weight: 900; }
-  .grd-a { background-color: #D1FAE5; color: #065F46; }
-  .grd-b { background-color: #DBEAFE; color: #1E40AF; }
-  .grd-c { background-color: #E0E7FF; color: #3730A3; }
-  .grd-d { background-color: #FEF3C7; color: #92400E; }
-  .grd-f { background-color: #FEE2E2; color: #991B1B; }
-  .grd-abs { background-color: #F1F5F9; color: #64748B; }
   .stats-table { width: 100%; border-collapse: collapse; margin-top: 12px; background-color: #F8FAFC; }
   .stats-table td { border: 1pt solid #1E3A8A; padding: 7px 4px; text-align: center; font-weight: bold; }
   .signatures-table { width: 100%; border-collapse: collapse; margin-top: 18px; }
@@ -1331,8 +1349,7 @@ class ReportService {
     ));
 
     sb.writeln('<table class="meta-table" width="100%" dir="rtl"><tr>');
-    sb.writeln(
-        '<td width="22%">الفرقة: <span>${_cfg.levelNameAr}</span></td>');
+    sb.writeln('<td width="22%">الفرقة: <span>${_cfg.levelNameAr}</span></td>');
     sb.writeln(
         '<td width="30%">المادة: <span>${course.name}</span> (${course.code})</td>');
     sb.writeln(
@@ -1369,17 +1386,24 @@ class ReportService {
           ? ' <span style="font-size:7.5pt; color:#B45309;">(+${g.graceMarksAdded.toStringAsFixed(0)} رأفة)</span>'
           : '';
       final rowBg = (i % 2 == 1) ? ' style="background-color:#F8FAFC;"' : '';
+      final cwDisplay = (hasG && g.hasCoursework)
+          ? g.courseworkTotal40
+              .toStringAsFixed(1)
+              .replaceAll(RegExp(r'\.0$'), '')
+          : '';
+      final totDisplay = (hasG && (g.hasCoursework || g.written60 != null))
+          ? g.total100.toStringAsFixed(1).replaceAll(RegExp(r'\.0$'), '')
+          : '';
 
       sb.writeln('<tr$rowBg>');
       sb.writeln('<td class="col-seq">${i + 1}</td>');
       sb.writeln('<td class="col-id">${st.id}</td>');
       sb.writeln('<td class="col-name">${st.name}</td>');
       sb.writeln('<td class="col-level">${st.levelLabel}</td>');
-      sb.writeln(
-          '<td class="col-cw">${hasG && g.hasCoursework ? g.courseworkTotal40.toStringAsFixed(0) : ""}</td>');
+      sb.writeln('<td class="col-cw">$cwDisplay</td>');
       sb.writeln('<td>${_formatWrittenCell(g)}</td>');
       sb.writeln(
-          '<td class="col-tot">${hasG && (g.written60 != null || g.hasSpecialStatus) ? g.total100.toStringAsFixed(0) : ""}$graceNote</td>');
+          '<td class="col-tot" data-excel-sum-prev="2">$totDisplay$graceNote</td>');
       sb.writeln('</tr>');
     }
     sb.writeln('</tbody></table>');
@@ -1414,7 +1438,7 @@ class ReportService {
   }
 
   // =========================================================================
-  // 4. بطاقات أرقام الجلوس للمقاعد (4 per A4 مع QR Code ومقر القاعة)
+  // 4. بطاقات أرقام الجلوس للمقاعد
   // =========================================================================
   static String buildDeskSeatingSlipsHtml({
     required List<StudentRecord> students,
@@ -1436,7 +1460,8 @@ class ReportService {
     );
     final Map<int, String> studentHallMap = {};
     for (final sl in slices) {
-      final bld = sl.building.trim().isNotEmpty ? ' (${sl.building.trim()})' : '';
+      final bld =
+          sl.building.trim().isNotEmpty ? ' (${sl.building.trim()})' : '';
       for (final st in sl.students) {
         studentHallMap[st.id] = '${sl.name}$bld';
       }
@@ -1476,7 +1501,8 @@ class ReportService {
       final cardSb = StringBuffer();
       cardSb.writeln(
           '<table class="slip-box" width="100%" dir="rtl"><tbody><tr><td class="slip-inner">');
-      cardSb.writeln('<table class="slip-hdr-table" width="100%" dir="rtl"><tr>');
+      cardSb
+          .writeln('<table class="slip-hdr-table" width="100%" dir="rtl"><tr>');
       cardSb.writeln(
           '<td width="62%" style="text-align:right; font-size:8.5pt; font-weight:900; color:#1E3A8A; line-height:1.3;">${_cfg.universityNameAr} - ${_cfg.facultyNameAr}<br>كنترول ${_cfg.levelNameAr} ($academicYear)<br><span style="color:#0F766E;">المقر: $hallLabel</span></td>');
       cardSb.writeln('<td width="16%" style="text-align:center;">$qrSvg</td>');
@@ -1516,7 +1542,8 @@ class ReportService {
       }
       cardSb.writeln('</tbody></table>');
 
-      cardSb.writeln('<table class="slip-ftr-table" width="100%" dir="rtl"><tr>');
+      cardSb
+          .writeln('<table class="slip-ftr-table" width="100%" dir="rtl"><tr>');
       cardSb.writeln(
           '<td width="50%" style="text-align:right;">إجمالي الساعات: <b style="color:#1E3A8A;">${st.registeredHours} س</b></td>');
       cardSb.writeln(
@@ -1531,7 +1558,8 @@ class ReportService {
       if (pageStart > 0) {
         sb.writeln('<br clear="all" class="word-page-break" />');
       }
-      sb.writeln('<table class="cards-layout-table" width="100%" dir="rtl"><tbody>');
+      sb.writeln(
+          '<table class="cards-layout-table" width="100%" dir="rtl"><tbody>');
 
       for (int rowOffset = 0; rowOffset < 4; rowOffset += 2) {
         final idx1 = pageStart + rowOffset;
@@ -1558,7 +1586,7 @@ class ReportService {
   }
 
   // =========================================================================
-  // 5. بيان درجات الطالب الفردي الرسمي (مزود برمز تحقق QR Code)
+  // 5. بيان درجات الطالب الفردي الرسمي
   // =========================================================================
   static String buildStudentTranscriptHtml({
     required StudentRecord student,
@@ -1632,13 +1660,13 @@ class ReportService {
         '<tr><td class="label">المستوى الدراسي:</td><td class="value">${_cfg.levelNameAr} (الساعات المعتمدة)</td><td class="label">الساعات المسجلة بالترم:</td><td class="value">${student.registeredHours} ساعة</td></tr>');
     sb.writeln('</table>');
 
-    sb.writeln('<table class="grades-table" width="100%" dir="rtl"><thead><tr>');
+    sb.writeln(
+        '<table class="grades-table" width="100%" dir="rtl"><thead><tr>');
     sb.writeln(
         '<th width="5%">م</th><th width="31%">اسم المقرر الدراسي</th><th width="11%">الكود</th><th width="8%">الساعات</th>');
     sb.writeln(
         '<th width="10%">أعمال سنة<br>(40)</th><th width="9%">تحريري<br>(60)</th><th width="10%">المجموع<br>(100)</th>');
-    sb.writeln(
-        '<th width="7%">النقاط</th><th width="9%">التقدير</th>');
+    sb.writeln('<th width="7%">النقاط</th><th width="9%">التقدير</th>');
     sb.writeln('</tr></thead><tbody>');
 
     double semWeights = 0.0;
@@ -1740,7 +1768,7 @@ class ReportService {
   }
 
   // =========================================================================
-  // 6. طباعة جميع شهادات وبيانات الطلاب دفعة واحدة (مع QR Code)
+  // 6. طباعة جميع شهادات وبيانات الطلاب دفعة واحدة
   // =========================================================================
   static String buildAllStudentsTranscriptsHtml({
     required List<StudentRecord> students,
@@ -1827,13 +1855,13 @@ class ReportService {
           '<tr><td class="label">المستوى الدراسي:</td><td class="value">${_cfg.levelNameAr} (الساعات المعتمدة)</td><td class="label">الساعات المسجلة بالترم:</td><td class="value">${student.registeredHours} ساعة</td></tr>');
       sb.writeln('</table>');
 
-      sb.writeln('<table class="grades-table" width="100%" dir="rtl"><thead><tr>');
+      sb.writeln(
+          '<table class="grades-table" width="100%" dir="rtl"><thead><tr>');
       sb.writeln(
           '<th width="5%">م</th><th width="31%">اسم المقرر الدراسي</th><th width="11%">الكود</th><th width="8%">الساعات</th>');
       sb.writeln(
           '<th width="10%">أعمال سنة<br>(40)</th><th width="9%">تحريري<br>(60)</th><th width="10%">المجموع<br>(100)</th>');
-      sb.writeln(
-          '<th width="7%">النقاط</th><th width="9%">التقدير</th>');
+      sb.writeln('<th width="7%">النقاط</th><th width="9%">التقدير</th>');
       sb.writeln('</tr></thead><tbody>');
 
       double semWeights = 0.0;
@@ -1937,7 +1965,7 @@ class ReportService {
   }
 
   // =========================================================================
-  // 7. شيت النتيجة العام للإكسيل (بالمواصفات الكاملة والأعمدة التفصيلية)
+  // 7. شيت النتيجة العام الشامل (بمعادلات Excel الحية المطابقة لشيت نتيجة تانية)
   // =========================================================================
   static String buildMasterResultExcelHtml({
     required List<StudentRecord> students,
@@ -2092,8 +2120,13 @@ class ReportService {
     }
     sb.writeln('</tr></thead><tbody>');
 
+    final double writtenPassMin = _cfg.writtenPassThreshold;
+    final double coursePassMin = _cfg.minCoursePassTotal;
+
     for (int i = 0; i < filtered.length; i++) {
       final st = filtered[i];
+      // الصف الأول للبيانات في Excel هو الصف 5 (بعد 4 صفوف ترويسة)
+      final int excelRow = i + 5;
       final rowBg = (i % 2 == 1) ? 'style="background-color: #F8FAFC;"' : '';
       sb.writeln('<tr $rowBg>');
       sb.writeln('<td class="int-cell">${i + 1}</td>');
@@ -2108,24 +2141,30 @@ class ReportService {
       sb.writeln(
           '<td class="gpa-cell">${st.previousCgpa.toStringAsFixed(3)}</td>');
 
-      double semWeights = 0.0;
-      int semRegHoursGpa = 0;
-      int semEarnedHours = 0;
+      final List<String> semWeightCells = [];
+      final List<String> semRegHourCells = [];
+      final List<String> semEarnedHourCells = [];
 
-      for (final course in deptCourses) {
+      for (int cIdx = 0; cIdx < deptCourses.length; cIdx++) {
+        final course = deptCourses[cIdx];
         final isEnrolled = st.enrolledCourses.contains(course.name);
+        final int baseCol = 9 + (cIdx * 7);
+        final String colCw = _excelColLetter(baseCol);
+        final String colWr = _excelColLetter(baseCol + 1);
+        final String colTot = _excelColLetter(baseCol + 2);
+        final String colPts = _excelColLetter(baseCol + 3);
+        final String colHrs = _excelColLetter(baseCol + 4);
+        final String colWgt = _excelColLetter(baseCol + 5);
+
         if (isEnrolled) {
           final g = gradesMap[course.name]?[st.id] ?? GradeEntry();
-          final cw = g.courseworkTotal40;
-          final wr = _formatWrittenCell(g);
-          final tot = g.total100;
-          final pts = g.gradePoints;
-          final eHrs = g.earnedHours(course.creditHours);
-          final wgt = g.courseWeight(course.creditHours);
+          final wrText = _formatWrittenCell(g);
           final grd = g.letterGrade;
+          final bool isGeneral =
+              course.isGeneralRequirement || course.courseType == 'GENERAL';
 
           String grdClass = 'grd-f';
-          if (grd == 'Abs' || g.isAbsent || g.isExemptFromGpa) {
+          if (grd == 'Abs' || g.isAbsent || g.isExemptFromGpa || grd == '-') {
             grdClass = 'grd-abs';
           } else if (grd.startsWith('A')) {
             grdClass = 'grd-a';
@@ -2137,47 +2176,75 @@ class ReportService {
             grdClass = 'grd-d';
           }
 
-          final graceTag = g.hasGraceMarks
-              ? ' (+${g.graceMarksAdded.toStringAsFixed(0)} رأفة)'
-              : '';
+          final graceExtra = g.hasGraceMarks ? '+${g.graceMarksAdded}' : '';
+          final cwDisplay = g.hasCoursework
+              ? g.courseworkTotal40
+                  .toStringAsFixed(1)
+                  .replaceAll(RegExp(r'\.0$'), '')
+              : '0';
+          final totFormula =
+              '=IF(COUNT($colCw$excelRow:$colWr$excelRow)=0,"",SUM($colCw$excelRow:$colWr$excelRow)$graceExtra)';
+          final passCond =
+              'AND(ISNUMBER($colWr$excelRow),$colWr$excelRow>=$writtenPassMin,$colTot$excelRow>=$coursePassMin)';
+          final ptsFormula = isGeneral
+              ? '=0'
+              : '=IF($passCond,IF($colTot$excelRow>=97,4,IF($colTot$excelRow>=93,4,IF($colTot$excelRow>=89,3.7,IF($colTot$excelRow>=84,3.3,IF($colTot$excelRow>=80,3,IF($colTot$excelRow>=76,2.7,IF($colTot$excelRow>=73,2.3,IF($colTot$excelRow>=70,2,IF($colTot$excelRow>=67,1.7,IF($colTot$excelRow>=64,1.3,1)))))))))),0)';
+          final hrsFormula = '=IF($passCond,${course.creditHours},0)';
+          final wgtFormula =
+              isGeneral ? '=0' : '=$colPts$excelRow*$colHrs$excelRow';
 
-          sb.writeln('<td class="num-cell">${cw.toStringAsFixed(0)}</td>');
-          sb.writeln('<td>$wr</td>');
+          const q = '"';
+          final grdFormula =
+              '=IF($colWr$excelRow=${q}${q},${q}-${q},IF($colWr$excelRow=${q}غ${q},${q}Abs${q},IF(OR($colWr$excelRow=${q}IC${q},$colWr$excelRow=${q}W${q}),$colWr$excelRow,IF($colWr$excelRow=${q}م.غ${q},${q}F (غش)${q},IF($passCond,LOOKUP($colTot$excelRow,{60,64,67,70,73,76,80,84,89,93,97},{${q}D${q},${q}D+${q},${q}C-${q},${q}C${q},${q}C+${q},${q}B-${q},${q}B${q},${q}B+${q},${q}A-${q},${q}A${q},${q}A+${q}}),${q}F${q})))))';
+
+          sb.writeln('<td class="num-cell">$cwDisplay</td>');
+          sb.writeln('<td>$wrText</td>');
           sb.writeln(
-              '<td style="font-weight:bold; background-color:#F1F5F9;">${tot.toStringAsFixed(0)}$graceTag</td>');
-          sb.writeln('<td>$pts</td>');
-          sb.writeln('<td>$eHrs</td>');
-          sb.writeln('<td class="num-cell">${wgt.toStringAsFixed(1)}</td>');
-          sb.writeln('<td class="$grdClass">$grd</td>');
+              '<td style="font-weight:bold; background-color:#F1F5F9;">$totFormula</td>');
+          sb.writeln('<td class="num-cell">$ptsFormula</td>');
+          sb.writeln('<td class="int-cell">$hrsFormula</td>');
+          sb.writeln('<td class="num-cell">$wgtFormula</td>');
+          sb.writeln('<td class="$grdClass">$grdFormula</td>');
 
-          if (!course.isGeneralRequirement && !g.isExemptFromGpa) {
-            semWeights += wgt;
-            semRegHoursGpa += course.creditHours;
+          if (!isGeneral && !g.isExemptFromGpa) {
+            semWeightCells.add('$colWgt$excelRow');
+            semRegHourCells.add('${course.creditHours}');
           }
-          semEarnedHours += eHrs;
+          semEarnedHourCells.add('$colHrs$excelRow');
         } else {
           sb.writeln('<td style="color:#CBD5E1;">-</td>' * 7);
         }
       }
 
-      final semGpa = semRegHoursGpa > 0 ? (semWeights / semRegHoursGpa) : 0.0;
-      final totalCumPoints = st.estimatedPreviousPoints + semWeights;
-      final totalCumHoursGpa =
-          studentHours(st.previousEarnedHours, semRegHoursGpa);
-      final totalCumEarned = st.previousEarnedHours + semEarnedHours;
-      final newCgpa =
-          totalCumHoursGpa > 0 ? (totalCumPoints / totalCumHoursGpa) : 0.0;
+      final int summaryBaseCol = 9 + (deptCourses.length * 7);
+      final String colSemWgt = _excelColLetter(summaryBaseCol);
+      final String colSemReg = _excelColLetter(summaryBaseCol + 1);
+      final String colSemEarn = _excelColLetter(summaryBaseCol + 2);
+      final String colCumPts = _excelColLetter(summaryBaseCol + 4);
+
+      final String semWgtFormula =
+          semWeightCells.isEmpty ? '=0' : '=SUM(${semWeightCells.join(",")})';
+      final String semRegFormula =
+          semRegHourCells.isEmpty ? '=0' : '=${semRegHourCells.join("+")}';
+      final String semEarnFormula = semEarnedHourCells.isEmpty
+          ? '=0'
+          : '=SUM(${semEarnedHourCells.join(",")})';
+      final String semGpaFormula =
+          '=IF($colSemReg$excelRow>0,$colSemWgt$excelRow/$colSemReg$excelRow,0)';
+      final String cumPtsFormula = '=E$excelRow+$colSemWgt$excelRow';
+      final String cumEarnFormula = '=G$excelRow+$colSemEarn$excelRow';
+      final String cgpaFormula =
+          '=IF((F$excelRow+$colSemReg$excelRow)>0,$colCumPts$excelRow/(F$excelRow+$colSemReg$excelRow),0)';
 
       sb.writeln(
-          '<td class="num-cell" style="font-weight:bold;">${semWeights.toStringAsFixed(1)}</td>');
-      sb.writeln('<td class="int-cell">$semRegHoursGpa</td>');
-      sb.writeln('<td class="int-cell">$semEarnedHours</td>');
-      sb.writeln('<td class="gpa-cell">${semGpa.toStringAsFixed(3)}</td>');
+          '<td class="num-cell" style="font-weight:bold;">$semWgtFormula</td>');
+      sb.writeln('<td class="int-cell">$semRegFormula</td>');
+      sb.writeln('<td class="int-cell">$semEarnFormula</td>');
+      sb.writeln('<td class="gpa-cell">$semGpaFormula</td>');
+      sb.writeln('<td class="num-cell">$cumPtsFormula</td>');
       sb.writeln(
-          '<td class="num-cell">${totalCumPoints.toStringAsFixed(1)}</td>');
-      sb.writeln(
-          '<td class="int-cell" style="font-weight:bold;">$totalCumEarned</td>');
-      sb.writeln('<td class="cgpa-cell">${newCgpa.toStringAsFixed(3)}</td>');
+          '<td class="int-cell" style="font-weight:bold;">$cumEarnFormula</td>');
+      sb.writeln('<td class="cgpa-cell">$cgpaFormula</td>');
       sb.writeln('</tr>');
     }
 
@@ -2268,7 +2335,8 @@ class ReportService {
         final rowContent = rowMatch.group(1) ?? '';
         final cells = cellRegex
             .allMatches(rowContent)
-            .map((m) => _cleanCellText((m.group(1) ?? '').replaceAll(tagStripRegex, '')))
+            .map((m) => _cleanCellText(
+                (m.group(1) ?? '').replaceAll(tagStripRegex, '')))
             .toList();
 
         if (cells.length < 5) continue;
@@ -2293,8 +2361,7 @@ class ReportService {
 
         if (sid == null || sid < 100) continue;
 
-        // دعم استلام كشف رصد الدرجات النهائي (100) سواء في صيغة القالب أو بعد التصدير الموحد من بطاقة التقرير رقم 3:
-        // [0]=م, [1]=رقم الجلوس, [2]=الاسم, [3]=المستوى, [4]=أعمال السنة (40), [5]=التحريري (60), [6]=المجموع (100)
+        // دعم استلام كشف رصد الدرجات النهائي (100): [م, رقم الجلوس, الاسم, المستوى, أعمال السنة 40, التحريري 60, المجموع 100]
         if (cells.length >= 6 && cells.length <= 8 && offset == 1) {
           final cwRaw = cells[4].replaceAll(',', '.');
           final cwDirect = double.tryParse(cwRaw);
@@ -2332,6 +2399,15 @@ class ReportService {
           oral = double.tryParse(cells[offset + 6]);
         }
 
+        double? directCw40;
+        if (att == null &&
+            prac == null &&
+            mid == null &&
+            oral == null &&
+            cells.length > offset + 7) {
+          directCw40 = double.tryParse(cells[offset + 7]);
+        }
+
         if (cells.length > offset + 8) {
           final wrToken = cells[offset + 8];
           status = parseSpecialToken(wrToken);
@@ -2345,6 +2421,7 @@ class ReportService {
           practical10: prac,
           midterm15: mid,
           oral10: oral,
+          directCoursework40: directCw40?.clamp(0, 40).toDouble(),
           written60: written,
           specialStatus: status,
         );
@@ -2435,6 +2512,10 @@ class ReportService {
         final prac = double.tryParse(parts[5]);
         final mid = double.tryParse(parts[6]);
         final oral = double.tryParse(parts[7]);
+        final directCw40 =
+            (att == null && prac == null && mid == null && oral == null)
+                ? double.tryParse(parts[8])
+                : null;
         final wrToken = parts[9];
         final status = parseSpecialToken(wrToken);
         final written = status == null ? double.tryParse(wrToken) : null;
@@ -2444,6 +2525,7 @@ class ReportService {
           practical10: prac,
           midterm15: mid,
           oral10: oral,
+          directCoursework40: directCw40?.clamp(0, 40).toDouble(),
           written60: written,
           specialStatus: status,
         );
@@ -2474,13 +2556,33 @@ class ReportService {
         prac = double.tryParse(gradeTokens[1]);
         mid = double.tryParse(gradeTokens[2]);
         oral = double.tryParse(gradeTokens[3]);
+        if (gradeTokens.length >= 6) {
+          final directCw40 =
+              (att == null && prac == null && mid == null && oral == null)
+                  ? double.tryParse(gradeTokens[4])
+                  : null;
+          final wrToken = gradeTokens[5];
+          status = parseSpecialToken(wrToken);
+          if (status == null) {
+            written = double.tryParse(wrToken);
+          }
+          parsed[sid] = GradeEntry(
+            attendance5: att,
+            practical10: prac,
+            midterm15: mid,
+            oral10: oral,
+            directCoursework40: directCw40?.clamp(0, 40).toDouble(),
+            written60: written,
+            specialStatus: status,
+          );
+          continue;
+        }
         final wrToken = gradeTokens[4];
         status = parseSpecialToken(wrToken);
         if (status == null) {
           written = double.tryParse(wrToken);
         }
       } else if (gradeTokens.length == 2 || gradeTokens.length == 3) {
-        // دعم كشف الدرجات النهائي (أعمال سنة 40 + تحريري 60 [+ اختياري المجموع 100])
         final cw = double.tryParse(gradeTokens[0]);
         final wrToken = gradeTokens[1];
         status = parseSpecialToken(wrToken);
@@ -2669,7 +2771,7 @@ class ReportService {
   }
 
   // =========================================================================
-  // 11. دليل المقررات الشامل متعدد الشيتات (XML SpreadsheetML Multi-Worksheet)
+  // 11. دليل المقررات الشامل متعدد الشيتات
   // =========================================================================
   static String buildCoursesCatalogExcelHtml({
     required List<CourseMetadata> courses,
@@ -2911,7 +3013,6 @@ class ReportService {
         }
       }
 
-      // إضافة صفوف فارغة جاهزة لإضافة طلاب من مستويات أخرى (يمكن كتابة الاسم فقط بدون إجبار باقي الخانات)
       for (int emptyIdx = 0; emptyIdx < 25; emptyIdx++) {
         sb.writeln('    <Row ss:Height="20">');
         sb.writeln(
@@ -3044,6 +3145,19 @@ class ReportService {
       sb.writeln('    </Row>');
     }
 
+    for (int emptyIdx = 0; emptyIdx < 25; emptyIdx++) {
+      sb.writeln('    <Row ss:Height="20">');
+      sb.writeln(
+          '      <Cell ss:StyleID="CellReg"><Data ss:Type="Number">${enrolled.length + emptyIdx + 1}</Data></Cell>');
+      sb.writeln('      <Cell ss:StyleID="CellName"/>');
+      sb.writeln('      <Cell ss:StyleID="CellReg"/>');
+      sb.writeln('      <Cell ss:StyleID="CellId"/>');
+      sb.writeln('      <Cell ss:StyleID="CellReg"/>');
+      sb.writeln('      <Cell ss:StyleID="CellGpa"/>');
+      sb.writeln('      <Cell ss:StyleID="CellDept"/>');
+      sb.writeln('    </Row>');
+    }
+
     sb.writeln(
         '    <Row ss:Height="24"><Cell ss:MergeAcross="6" ss:StyleID="StatsBar"><Data ss:Type="String">إجمالي المقيدين بالكشف: ${enrolled.length} طالب | الفصل: ${_escapeXml(semesterName)} (${_escapeXml(academicYear)})</Data></Cell></Row>');
     sb.writeln('    <Row ss:Height="12"/>');
@@ -3111,14 +3225,14 @@ class ReportService {
         : students.where((s) => s.department == department));
     filtered.sort((a, b) => DatabaseService.calculateStudentAcademicSummary(b)
         .liveCgpa
-        .compareTo(DatabaseService.calculateStudentAcademicSummary(a).liveCgpa));
+        .compareTo(
+            DatabaseService.calculateStudentAcademicSummary(a).liveCgpa));
 
     final total = filtered.length;
     final cgpaList = filtered
         .map((s) => DatabaseService.calculateStudentAcademicSummary(s).liveCgpa)
         .toList();
-    final avgCgpa =
-        total > 0 ? cgpaList.reduce((a, b) => a + b) / total : 0.0;
+    final avgCgpa = total > 0 ? cgpaList.reduce((a, b) => a + b) / total : 0.0;
     final maxCgpa = total > 0 ? cgpaList.first : 0.0;
     final minCgpa = total > 0 ? cgpaList.last : 0.0;
     final topStudent = total > 0 ? filtered.first : null;
@@ -3578,7 +3692,6 @@ class ReportService {
     return sb.toString();
   }
 
-  /// 14. توليد نموذج إكسيل فارغ لاستيراد وقيد الطلاب
   /// 14. توليد نموذج إكسيل فارغ لاستيراد وقيد الطلاب (يدعم حتى 15 مقرر مسجل)
   static String buildStudentsImportTemplateExcelHtml({
     required String academicYear,
@@ -4002,7 +4115,7 @@ class ReportService {
         status: status,
         levelLabel: status == 'مستجد'
             ? '${_cfg.levelNameAr} $dept'
-            : '${_cfg.levelNameAr} باقي $dept',
+            : '${_cfg.levelNameAr} $status $dept',
         previousEarnedHours: prevHours,
         previousCgpa: prevCgpa,
         registeredHours: regHours,
@@ -4043,7 +4156,7 @@ class ReportService {
     return 'مستجد';
   }
 
-  /// استيراد طلاب مقرر محدد من شيت المقرر (يدعم إدخال الاسم فقط بدون رقم جلوس أو بيانات إجبارية)
+  /// استيراد طلاب مقرر محدد من شيت المقرر
   static List<StudentRecord> parseCourseRosterStudentsFromText({
     required String rawText,
     required CourseMetadata targetCourse,
@@ -4069,7 +4182,8 @@ class ReportService {
         final rowContent = rowMatch.group(1) ?? '';
         final cells = cellRegex
             .allMatches(rowContent)
-            .map((m) => _cleanCellText((m.group(1) ?? '').replaceAll(tagStrip, '')))
+            .map((m) =>
+                _cleanCellText((m.group(1) ?? '').replaceAll(tagStrip, '')))
             .toList();
         if (cells.isNotEmpty) extractedRows.add(cells);
       }
@@ -4084,7 +4198,8 @@ class ReportService {
         final rowContent = rowMatch.group(1) ?? '';
         final cells = cellRegex
             .allMatches(rowContent)
-            .map((m) => _cleanCellText((m.group(1) ?? '').replaceAll(tagStrip, '')))
+            .map((m) =>
+                _cleanCellText((m.group(1) ?? '').replaceAll(tagStrip, '')))
             .toList();
         if (cells.isNotEmpty) extractedRows.add(cells);
       }
@@ -4103,7 +4218,6 @@ class ReportService {
       }
     }
 
-    // توليد أرقام جلوس تلقائية فريدة للطلاب الذين يتم إدخالهم بالاسم فقط بدون كود
     final Set<int> usedIds = {
       ...existingStudents.map((s) => s.id),
     };
@@ -4138,7 +4252,6 @@ class ReportService {
       double prevCgpa = 2.0;
       String dept = defaultDept;
 
-      // تنسيق شيت المقرر القياسي: [0]=م, [1]=الاسم, [2]=حالة القيد, [3]=ID, [4]=الساعات المكتسبة, [5]=CGPA, [6]=الشعبة
       if (cells.length >= 2 &&
           _extractInt(cells[0]) != null &&
           _extractInt(cells[1]) == null) {
@@ -4160,7 +4273,6 @@ class ReportService {
           dept = _cleanDepartment(cells[6]);
         }
       } else {
-        // دعم لصق مبسط (الاسم فقط أو الاسم + رقم الجلوس في أي عمود)
         for (final cell in cells) {
           final clean = cell.trim();
           if (clean.isEmpty) continue;
@@ -4186,15 +4298,14 @@ class ReportService {
 
       final status = _cleanStatus(statusRaw);
 
-      // البحث عن الطالب أولاً برقم الجلوس أو بالاسم المطابق لدمج المقرر في سجله دون تكراره
       StudentRecord? matchedExisting;
       if (sid != null) {
         final idxById = existingStudents.indexWhere((s) => s.id == sid);
         if (idxById != -1) matchedExisting = existingStudents[idxById];
       }
       if (matchedExisting == null) {
-        final idxByName = existingStudents
-            .indexWhere((s) => s.name.trim() == name.trim());
+        final idxByName =
+            existingStudents.indexWhere((s) => s.name.trim() == name.trim());
         if (idxByName != -1) matchedExisting = existingStudents[idxByName];
       }
 
@@ -4216,8 +4327,7 @@ class ReportService {
           previousCgpa: matchedExisting.previousCgpa,
           registeredHours: updatedRegHours,
           enrolledCourses: updatedCourses,
-          consecutiveProbationCount:
-              matchedExisting.consecutiveProbationCount,
+          consecutiveProbationCount: matchedExisting.consecutiveProbationCount,
         ));
       } else {
         int finalId = sid ?? nextAutoId;
@@ -4248,7 +4358,7 @@ class ReportService {
     return result;
   }
 
-  /// توليد شيت رصد مادة مخصص لدكتور المقرر (Excel Premium .xls مع معادلات الجمع)
+  /// توليد شيت رصد مادة مخصص لدكتور المقرر
   static String buildCourseGradingTemplateExcelHtml({
     required CourseMetadata course,
     required List<StudentRecord> students,
@@ -4340,7 +4450,8 @@ class ReportService {
       sb.writeln('<td></td>');
       sb.writeln('<td></td>');
       sb.writeln('<td></td>');
-      sb.writeln('<td class="col-cw-tot">=SUM(E$excelRow:H$excelRow)</td>');
+      sb.writeln(
+          '<td class="col-cw-tot">=IF(COUNT(E$excelRow:H$excelRow)>0,SUM(E$excelRow:H$excelRow),"")</td>');
       sb.writeln('<td></td>');
       sb.writeln('<td class="col-tot">=SUM(I$excelRow,J$excelRow)</td>');
       sb.writeln('</tr>');
@@ -4367,7 +4478,7 @@ class ReportService {
     return sb.toString();
   }
 
-  /// توليد كشف الرصد النهائي الفارغ (100 درجة: أعمال سنة 40 مباشرة + تحريري 60 = 100) بدون عمود التقدير
+  /// توليد كشف الرصد المباشر الفارغ (أعمال السنة من 40 مباشرة + التحريري من 60 + المجموع 100)
   static String buildFinalGradingBlankTemplateExcelHtml({
     required CourseMetadata course,
     required List<StudentRecord> students,
@@ -4407,8 +4518,7 @@ class ReportService {
         '.col-id { font-weight: bold; color: #1E3A8A; font-size: 10.5pt; mso-number-format: "0"; }');
     sb.writeln(
         '.col-name { text-align: right; padding-right: 8px; font-weight: bold; mso-number-format: "\\@"; }');
-    sb.writeln(
-        '.col-cw { background-color: #F0F9FF; font-weight: bold; }');
+    sb.writeln('.col-cw { background-color: #F0F9FF; font-weight: bold; }');
     sb.writeln(
         '.col-tot { background-color: #FEF9C3; color: #854D0E; font-weight: bold; }');
     sb.writeln('</style></head><body>');
@@ -4467,7 +4577,7 @@ class ReportService {
   }
 
   // =========================================================================
-  // 16. كشف أوائل الدفعة والشعب الأكاديمية (بالتصميم التنفيذي المعتمد للـ PDF/Word/Excel)
+  // 16. كشف أوائل الدفعة والشعب الأكاديمية
   // =========================================================================
   static String buildTopStudentsExcelHtml({
     required List<StudentRecord> students,
@@ -4587,7 +4697,8 @@ class ReportService {
       academicYear: academicYear,
       semesterName: semesterName,
       subTitle: 'الترتيب الأكاديمي المعتمد وفق المعدل التراكمي العام (CGPA)',
-      badgeLabel: 'الشعبة: $department (أوائل الدفعة — Top ${finalList.length})',
+      badgeLabel:
+          'الشعبة: $department (أوائل الدفعة — Top ${finalList.length})',
       badgeColor: '#B45309',
     ));
 
@@ -4660,7 +4771,7 @@ class ReportService {
   }
 
   // =========================================================================
-  // 17. تقرير الجودة والاعتماد للمقررات الدراسية (بالتصميم التنفيذي المعتمد للـ PDF/Word/Excel)
+  // 17. تقرير الجودة والاعتماد للمقررات الدراسية
   // =========================================================================
   static String buildCourseQualityAuditExcelHtml({
     required List<CourseMetadata> courses,
@@ -5156,7 +5267,7 @@ class ReportService {
   }
 
   // =========================================================================
-  // 22. كشف إعلان النتيجة الرسمي للطلاب (Public Notice Board Sheet - HTML/PDF/Word/Excel)
+  // 22. كشف إعلان النتيجة الرسمي للطلاب
   // =========================================================================
   static String buildPublicAnnouncementHtml({
     required List<StudentRecord> students,
@@ -5286,7 +5397,7 @@ class ReportService {
   }
 
   // =========================================================================
-  // 23. محضر لجنة التظلمات وإعادة الرصد الرسمي (مزود بـ QR Code)
+  // 23. محضر لجنة التظلمات وإعادة الرصد الرسمي
   // =========================================================================
   static String buildAppealResolutionMinuteHtml({
     required GradeAppealEntry appeal,
@@ -5415,7 +5526,7 @@ class ReportService {
   }
 
   // =========================================================================
-  // 25. كشف الإرشاد الأكاديمي للطلاب المتعثرين للطباعة (HTML/PDF/Word/Excel)
+  // 25. كشف الإرشاد الأكاديمي للطلاب المتعثرين للطباعة
   // =========================================================================
   static String buildProbationFollowUpPrintHtml({
     required String academicYear,
@@ -5480,7 +5591,7 @@ class ReportService {
   }
 
   // =========================================================================
-  // 26. التقرير الإحصائي الختامي لمجلس الكلية والجامعة (Executive Council Summary)
+  // 26. التقرير الإحصائي الختامي لمجلس الكلية والجامعة
   // =========================================================================
   static String buildFacultyCouncilExecutiveSummaryHtml({
     required List<StudentRecord> students,
@@ -5624,7 +5735,7 @@ class ReportService {
   }
 
   // =========================================================================
-  // 27. استخراج شهادة بيان درجات طالب من الأرشيف السنوي المقفل (Graduate Archive)
+  // 27. استخراج شهادة بيان درجات طالب من الأرشيف السنوي المقفل
   // =========================================================================
   static String buildArchivedStudentTranscriptHtml({
     required AcademicArchiveSnapshot archive,
@@ -5645,8 +5756,7 @@ class ReportService {
           sMap.forEach((sidKey, gVal) {
             final sid = int.tryParse(sidKey.toString());
             if (sid != null && gVal is Map) {
-              inner[sid] =
-                  GradeEntry.fromJson(Map<String, dynamic>.from(gVal));
+              inner[sid] = GradeEntry.fromJson(Map<String, dynamic>.from(gVal));
             }
           });
           archivedGrades[cName.toString()] = inner;
@@ -5695,8 +5805,7 @@ class ReportService {
           sMap.forEach((sidKey, gVal) {
             final sid = int.tryParse(sidKey.toString());
             if (sid != null && gVal is Map) {
-              inner[sid] =
-                  GradeEntry.fromJson(Map<String, dynamic>.from(gVal));
+              inner[sid] = GradeEntry.fromJson(Map<String, dynamic>.from(gVal));
             }
           });
           archivedGrades[cName.toString()] = inner;
@@ -5715,7 +5824,7 @@ class ReportService {
   }
 
   // =========================================================================
-  // 29. كشف مراجعة التخرج وإخلاء الطرف الأكاديمي (Graduation Audit)
+  // 29. كشف مراجعة التخرج وإخلاء الطرف الأكاديمي (Excel)
   // =========================================================================
   static String buildGraduationAuditExcelHtml({
     required String academicYear,
@@ -5730,15 +5839,14 @@ class ReportService {
   }
 
   // =========================================================================
-  // 30. كشف مراجعة التخرج وإخلاء الطرف الأكاديمي للطباعة (Word + PDF + Excel + QR Code)
+  // 30. كشف مراجعة التخرج وإخلاء الطرف الأكاديمي للطباعة
   // =========================================================================
   static String buildGraduationAuditPrintHtml({
     required String academicYear,
     required String semesterName,
     String department = 'ALL',
   }) {
-    final results =
-        DatabaseService.runGraduationAudit(department: department);
+    final results = DatabaseService.runGraduationAudit(department: department);
     final eligibleCount = results.where((r) => r.isEligible).length;
     final qrSvg = buildVerificationQrSvg(
       'GRAD_AUDIT|${_cfg.levelNameAr}|$academicYear|ELIGIBLE:$eligibleCount/${results.length}',
@@ -5802,7 +5910,7 @@ class ReportService {
   }
 
   // =========================================================================
-  // 31. دليل المقررات الشامل بنفس التصميم التنفيذي للـ PDF (لـ PDF + Word + Excel)
+  // 31. دليل المقررات الشامل بنفس التصميم التنفيذي للـ PDF
   // =========================================================================
   static String buildCoursesCatalogPdfStyledHtml({
     required List<CourseMetadata> courses,

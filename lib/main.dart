@@ -90,9 +90,6 @@ class _ArishControlDesktopAppState extends State<ArishControlDesktopApp> {
   }
 }
 
-// =============================================================================
-// الواجهة التنفيذية الرئيسية (ControlMainShell) مع القفل التلقائي عند الخمول
-// =============================================================================
 class ControlMainShell extends StatefulWidget {
   final bool isDark;
   final VoidCallback onToggleTheme;
@@ -201,6 +198,7 @@ class _ControlMainShellState extends State<ControlMainShell> {
   }
 
   void _triggerAutoSyncIfEnabled() {
+    _refreshDataFromDatabase();
     if (GoogleDriveService.autoSyncEnabled && GoogleDriveService.isSignedIn) {
       final jsonStr =
           DatabaseService.getBackupJsonString(_academicYear, _semesterName);
@@ -545,8 +543,12 @@ class _ControlMainShellState extends State<ControlMainShell> {
                         child: Tooltip(
                           message: item.$2,
                           child: InkWell(
-                            onTap: () =>
-                                setState(() => _selectedNavIndex = idx),
+                            onTap: () {
+                              setState(() {
+                                _refreshDataFromDatabase();
+                                _selectedNavIndex = idx;
+                              });
+                            },
                             borderRadius: BorderRadius.circular(14),
                             child: Container(
                               height: 50,
@@ -578,7 +580,12 @@ class _ControlMainShellState extends State<ControlMainShell> {
                     return Padding(
                       padding: const EdgeInsets.only(bottom: 10),
                       child: InkWell(
-                        onTap: () => setState(() => _selectedNavIndex = idx),
+                        onTap: () {
+                          setState(() {
+                            _refreshDataFromDatabase();
+                            _selectedNavIndex = idx;
+                          });
+                        },
                         borderRadius: BorderRadius.circular(14),
                         child: Container(
                           padding: const EdgeInsets.symmetric(
@@ -1057,10 +1064,10 @@ class _ControlMainShellState extends State<ControlMainShell> {
       case 3:
         return ReportsCenterScreen(
           isDark: widget.isDark,
-          courses: _courses,
-          allStudents: _students,
+          courses: DatabaseService.getCourses(),
+          allStudents: DatabaseService.getStudents(),
           filteredStudents: _filteredStudents,
-          gradesMap: _gradesMap,
+          gradesMap: DatabaseService.getAllGradesMap(),
           selectedCourseName: _selectedCourseName,
           selectedDepartmentFilter: _selectedDepartmentFilter,
           onCourseChanged: (val) => setState(() => _selectedCourseName = val),
@@ -1586,11 +1593,16 @@ class _ControlMainShellState extends State<ControlMainShell> {
     ).whenComplete(() => yearCtrl.dispose());
   }
 
+  /// التصدير الحي لشيت النتيجة العام الشامل بالمعادلات الديناميكية
   void _exportFullMasterExcel() {
+    final liveCourses = DatabaseService.getCourses();
+    final liveStudents = DatabaseService.getStudents();
+    final liveGrades = DatabaseService.getAllGradesMap();
+
     final content = ReportService.buildMasterResultExcelHtml(
-      students: List<StudentRecord>.from(_students),
-      courses: _courses,
-      gradesMap: _gradesMap,
+      students: List<StudentRecord>.from(liveStudents),
+      courses: liveCourses,
+      gradesMap: liveGrades,
       academicYear: _academicYear,
       semesterName: _semesterName,
       department: _selectedDepartmentFilter,

@@ -56,7 +56,7 @@ class _RapidGradingScreenState extends State<RapidGradingScreen> {
   final TextEditingController _searchCtrl = TextEditingController();
   String _searchQuery = '';
   GradingFilterMode _filterMode = GradingFilterMode.all;
-  bool _directCourseworkMode = false;
+  bool _directCourseworkMode = true;
 
   final Map<String, List<FocusNode>> _rowFocusNodes = {};
   final Map<String, List<TextEditingController>> _rowControllers = {};
